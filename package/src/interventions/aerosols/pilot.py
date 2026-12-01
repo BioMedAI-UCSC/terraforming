@@ -22,7 +22,8 @@ def prepare(*,material='aluminium',mode='passive',dt_s=60.,n_layers=12,
             surface_temperature_k=210.,surface_pressure_pa=610.,albedo=.25,
             diurnal=True,initial_ls_deg=0.,co2_lw_scale=1.,dust_lw_scale=1.,
             surface_exchange_multiplier=1.,coagulation=False,charge_e=0.,
-            collection_rate_s=0.,collection_source=None,initial_climate=None):
+            collection_rate_s=0.,collection_source=None,initial_climate=None,
+            _legacy_epoch=False):
     """Return state, step and context. Flat terrain/ε=1 are recorded assumptions.
 
     Use a spun-up compatible climate checkpoint for research, rather than
@@ -47,6 +48,8 @@ def prepare(*,material='aluminium',mode='passive',dt_s=60.,n_layers=12,
         emissivity=1.,ames_co2_longwave_opacity_scale=co2_lw_scale,
         ames_dust_longwave_opacity_scale=dust_lw_scale,
         surface_exchange_multiplier=surface_exchange_multiplier)
+    if _legacy_epoch:
+        forcing=dataclasses.replace(forcing,init_orbital_angle_rad=np.radians(initial_ls_deg))
     climate=initial_column_state(dynamics,coords,surface_temperature_k,specs)
     start_contract=dict(kind='aerosol-physical-start-v1',body=dataclasses.asdict(BODY),
         truncation=truncation,n_layers=n_layers,sigma_boundaries=np.asarray(coords.vertical.boundaries).tolist(),
@@ -61,7 +64,7 @@ def prepare(*,material='aluminium',mode='passive',dt_s=60.,n_layers=12,
     table=rod_table(particle);bands=make_band_table(table,particle) if mode=='active' else None
     step=coupled_step(coords,specs,BODY,forcing,mars_gcm.co2_forcing(),particle,sources,options,bands=bands)
     asset=files('src.interventions.aerosols').joinpath('assets/manifest.json').read_bytes()
-    configuration=dict(schema=3,body=dataclasses.asdict(BODY),particle=particle.as_dict(),
+    configuration=dict(schema=2 if _legacy_epoch else 3,body=dataclasses.asdict(BODY),particle=particle.as_dict(),
         options=dataclasses.asdict(options),sources=[dataclasses.asdict(s) for s in sources],
         truncation=truncation,n_layers=n_layers,forcing=dataclasses.asdict(forcing),
         initial_surface_temperature_k=surface_temperature_k if initial_climate is None else None,

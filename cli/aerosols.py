@@ -5,6 +5,16 @@ import math
 import numpy as np
 
 
+def _is_legacy_schema(archived,paired):
+    if not isinstance(archived,dict): return False
+    if paired:
+        cases=archived.get('cases')
+        return (isinstance(cases,dict) and set(cases)=={'off','passive','active'}
+            and all(isinstance(case,dict) and type(case.get('schema')) is int and case.get('schema')==2
+                for case in cases.values()))
+    return 'cases' not in archived and type(archived.get('schema')) is int and archived.get('schema')==2
+
+
 def run(config,planet,output_dir,*,callback=lambda report,fields:None,
         should_stop=lambda:False,resume=None,diurnal=True,initial_ls_deg=0.,
         co2_lw_scale=1.,dust_lw_scale=1.,surface_exchange_multiplier=1.):
@@ -30,7 +40,8 @@ def run(config,planet,output_dir,*,callback=lambda report,fields:None,
     state,step,context=builder(**options,surface_temperature_k=planet.surface_temperature,
         surface_pressure_pa=planet.surface_pressure,albedo=planet.albedo,diurnal=diurnal,
         initial_ls_deg=initial_ls_deg,co2_lw_scale=co2_lw_scale,dust_lw_scale=dust_lw_scale,
-        surface_exchange_multiplier=surface_exchange_multiplier)
+        surface_exchange_multiplier=surface_exchange_multiplier,
+        _legacy_epoch=_is_legacy_schema(archived,config.paired))
     identity=context.pop('configuration')
     if archived is not None:
         seeds=('initial_climate_sha256','initial_absolute_sim_time_nd',
