@@ -11,6 +11,7 @@ import math
 import numpy as np
 from src.framework.gcm._dinosaur import jnp
 from .experiment import diagnostics
+from .reporting import write_report
 from .state import MASS, NUMBER
 
 
@@ -112,13 +113,13 @@ def paired_report(state,*,orbital_period_s,**context):
 def stream_pair(state,steps,n_steps,coords,specs,body,particle,*,orbital_period_s,
                 report_every=100,should_stop=lambda:False,output=None):
     """Advance all cases together and retain all three last-valid states on failure."""
-    import json
     if n_steps<0 or report_every<1: raise ValueError('invalid run/report interval')
     context=dict(coords=coords,specs=specs,body=body,particle=particle)
     for index in range(n_steps):
         if should_stop():
             report=paired_report(state,orbital_period_s=orbital_period_s,**context)
             report['status']='stopped'
+            write_report(output,report)
             yield state,report
             return
         candidates={mode:steps[mode](getattr(state,mode)) for mode in ('off','passive','active')}
@@ -132,6 +133,7 @@ def stream_pair(state,steps,n_steps,coords,specs,body,particle,*,orbital_period_
             report.update(status='numerical_failure' if numerical
                 else 'invalid_regime',failed_cases=failed,last_valid_elapsed_seconds=float(state.active.elapsed_seconds))
             report['warming']=warming_report(state.warming,orbital_period_s)
+            write_report(output,report)
             yield state,report
             return
         elapsed=float(candidates['active'].elapsed_seconds)
@@ -143,6 +145,5 @@ def stream_pair(state,steps,n_steps,coords,specs,body,particle,*,orbital_period_
         if (index+1)%report_every==0 or index==n_steps-1:
             report={**reports['active'],'cases':reports,'warming':warming_report(warming,orbital_period_s),
                 'status':'completed' if index==n_steps-1 else 'running'}
-            if output is not None:
-                output.write(json.dumps(report,allow_nan=False)+'\n');output.flush()
+            write_report(output,report)
             yield state,report

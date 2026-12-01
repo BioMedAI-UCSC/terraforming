@@ -59,32 +59,80 @@ def test_paired_full_restart_at_source_boundary(tmp_path):
 
 def test_failed_pair_preserves_all_last_valid_states():
     import dataclasses
+    import io
+    import json
     import jax.numpy as jnp
     from .test_aerosol_state import setup_state
     from src.celestials.planets.mars import MARS_BODY_3D
     from src.interventions.aerosols import aluminium_rod
     from src.interventions.aerosols.state import initialize
     from src.interventions.aerosols.paired import PairedState
+    class CountingStream(io.StringIO):
+        def __init__(self):
+            super().__init__();self.flushes=0
+        def flush(self):
+            self.flushes+=1;super().flush()
+    def assert_persisted(stream,yielded):
+        lines=stream.getvalue().splitlines()
+        assert len(lines)==len(yielded)==stream.flushes
+        assert [json.loads(line) for line in lines]==[json.loads(json.dumps(r,allow_nan=False)) for _,r in yielded]
     coords,specs,climate=setup_state();particle=aluminium_rod()
     state=initialize(climate,coords,specs,MARS_BODY_3D,particle)
     pair=PairedState(state,state,state,initial_warming(0.))
+    advance=lambda s:s._replace(elapsed_seconds=s.elapsed_seconds+5.)
     def nonfinite(s):
         dynamics=dataclasses.replace(s.climate.dynamics,vorticity=jnp.full_like(s.climate.dynamics.vorticity,jnp.nan))
         return s._replace(climate=s.climate._replace(dynamics=dynamics),elapsed_seconds=s.elapsed_seconds+5.)
     steps=dict(off=nonfinite,passive=lambda s:s,active=lambda s:s)
-    retained,report=list(stream_pair(pair,steps,1,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.))[0]
+    out=CountingStream()
+    yielded=list(stream_pair(pair,steps,1,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,output=out))
+    retained,report=yielded[0]
     assert retained is pair
     assert report['status']=='numerical_failure'
     assert report['failed_cases']==['off']
     assert float(retained.warming.last_s)==0.
+    assert_persisted(out,yielded)
     invalid=state._replace(ledger=state.ledger._replace(invalid=jnp.asarray(True)))
-    _,report=list(stream_pair(pair,dict(off=lambda s:invalid,passive=lambda s:s,active=lambda s:s),
-        1,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.))[0]
+    out=CountingStream()
+    yielded=list(stream_pair(pair,dict(off=lambda s:invalid,passive=lambda s:s,active=lambda s:s),
+        1,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,output=out))
+    _,report=yielded[0]
     assert report['status']=='invalid_regime'
+    assert_persisted(out,yielded)
     overflow=state._replace(ledger=state.ledger._replace(numerical_dry_energy_correction_j=jnp.asarray(jnp.inf)))
-    _,report=list(stream_pair(pair,dict(off=lambda s:overflow,passive=lambda s:s,active=lambda s:s),
-        1,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.))[0]
+    out=CountingStream()
+    yielded=list(stream_pair(pair,dict(off=lambda s:overflow,passive=lambda s:s,active=lambda s:s),
+        1,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,output=out))
+    _,report=yielded[0]
     assert report['status']=='numerical_failure'
+    assert_persisted(out,yielded)
+    calls=[0]
+    def fail_second(s):
+        calls[0]+=1
+        return advance(s) if calls[0]==1 else nonfinite(s)
+    out=CountingStream()
+    yielded=list(stream_pair(pair,dict(off=fail_second,passive=advance,active=advance),
+        3,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,report_every=1,output=out))
+    assert [r['status'] for _,r in yielded]==['running','numerical_failure']
+    assert yielded[-1][1]['last_valid_elapsed_seconds']==5.
+    assert_persisted(out,yielded)
+    out=CountingStream()
+    yielded=list(stream_pair(pair,dict(off=advance,passive=advance,active=advance),
+        2,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,should_stop=lambda:True,output=out))
+    assert [r['status'] for _,r in yielded]==['stopped']
+    assert_persisted(out,yielded)
+    checks=iter([False,True])
+    out=CountingStream()
+    yielded=list(stream_pair(pair,dict(off=advance,passive=advance,active=advance),
+        3,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,report_every=1,should_stop=lambda:next(checks),output=out))
+    assert [r['status'] for _,r in yielded]==['running','stopped']
+    assert float(yielded[-1][0].active.elapsed_seconds)==5.
+    assert_persisted(out,yielded)
+    out=CountingStream()
+    yielded=list(stream_pair(pair,dict(off=advance,passive=advance,active=advance),
+        2,coords,specs,MARS_BODY_3D,particle,orbital_period_s=100.,report_every=1,output=out))
+    assert [r['status'] for _,r in yielded]==['running','completed']
+    assert_persisted(out,yielded)
 
 
 def test_physical_start_preserves_absolute_phase_and_checks_contract(tmp_path):

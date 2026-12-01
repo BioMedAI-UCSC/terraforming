@@ -7,7 +7,7 @@ import numpy as np
 from src.framework.gcm._dinosaur import jnp, primitive_equations, scales
 from src.framework.gcm.coordinates import coordinate_system
 from src.framework.gcm.specs import physics_specs
-from src.framework.physics.gcm import initial_column_state
+from src.framework.physics.gcm import initial_column_state,mean_anomaly_for_ls
 from src.celestials.planets.mars import MARS_BODY_3D as BODY
 from src.celestials.planets.mars import gcm as mars_gcm
 from .specs import aluminium_rod,iron_rod,Injection
@@ -41,8 +41,9 @@ def prepare(*,material='aluminium',mode='passive',dt_s=60.,n_layers=12,
     pressure=float(specs.nondimensionalize(surface_pressure_pa*scales.units.pascal))
     dynamics=primitive_equations.State(vorticity=zeros,divergence=zeros,temperature_variation=zeros,
         log_surface_pressure=grid.to_modal(jnp.full((1,)+grid.nodal_shape,np.log(pressure))),sim_time=0.)
-    forcing=dataclasses.replace(mars_gcm.radiative_forcing(albedo=albedo,diurnal=diurnal,
-        init_orbital_angle_rad=np.radians(initial_ls_deg),co2_radiation_enabled=True),
+    base_forcing=mars_gcm.radiative_forcing(albedo=albedo,diurnal=diurnal,co2_radiation_enabled=True)
+    forcing=dataclasses.replace(base_forcing,
+        init_orbital_angle_rad=float(mean_anomaly_for_ls(np.radians(initial_ls_deg),base_forcing)),
         emissivity=1.,ames_co2_longwave_opacity_scale=co2_lw_scale,
         ames_dust_longwave_opacity_scale=dust_lw_scale,
         surface_exchange_multiplier=surface_exchange_multiplier)
@@ -60,7 +61,7 @@ def prepare(*,material='aluminium',mode='passive',dt_s=60.,n_layers=12,
     table=rod_table(particle);bands=make_band_table(table,particle) if mode=='active' else None
     step=coupled_step(coords,specs,BODY,forcing,mars_gcm.co2_forcing(),particle,sources,options,bands=bands)
     asset=files('src.interventions.aerosols').joinpath('assets/manifest.json').read_bytes()
-    configuration=dict(schema=2,body=dataclasses.asdict(BODY),particle=particle.as_dict(),
+    configuration=dict(schema=3,body=dataclasses.asdict(BODY),particle=particle.as_dict(),
         options=dataclasses.asdict(options),sources=[dataclasses.asdict(s) for s in sources],
         truncation=truncation,n_layers=n_layers,forcing=dataclasses.asdict(forcing),
         initial_surface_temperature_k=surface_temperature_k if initial_climate is None else None,
