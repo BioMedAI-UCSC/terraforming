@@ -72,8 +72,12 @@ Constants for the 3-D CO₂ condensation/sublimation cycle. `energy_limited=True
 drives phase change off the surface-energy residual (no tunable relaxation rate);
 `use_pressure_frost` uses the Clausius–Clapeyron frost point; `escape_rate_kg_s`
 is a uniform non-thermal mass sink. `co2_mole_fraction` (default `1.0`, pure CO₂)
-sets the uniform CO₂ fraction of the atmosphere: the frost point and the
-condensation supply limits use the CO₂ partial pressure `co2_mole_fraction · p_s`.
+sets the uniform CO₂ mole fraction of the atmosphere, and
+`background_molar_mass_g_mol` (default `28.014`, N₂) sets the non-condensable
+background molar mass. The frost point and surface `supply_gate` use the CO₂
+partial pressure `co2_mole_fraction · p_s`; single-step surface and atmospheric
+condensation caps use the corresponding CO₂ mass fraction (44.01 g/mol CO₂;
+saturation adjustment also retains its 10% per-step numerical cap).
 
 `atmospheric_condensation=True` adds layer condensation, latent heating and a
 transported `co2_cloud_ice` tracer (kg ice/kg gas). The default

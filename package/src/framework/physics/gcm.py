@@ -39,8 +39,8 @@ must not be described as full LMD/JCM radiative fidelity. Requires the optional
 from __future__ import annotations
 
 from src.framework.physics.tracer_transport import tracer_to_nodal,tracer_from_nodal
-from src.framework.physics.co2_clouds import (CO2_CLOUD_TRACER,phase_exchange,
-    saturation_adjustment,settle,surface_exchange,column_budgets)
+from src.framework.physics.co2_clouds import (CO2_CLOUD_TRACER,co2_mass_fraction,
+    phase_exchange,saturation_adjustment,settle,surface_exchange,column_budgets)
 import dataclasses
 import math
 from typing import Callable, NamedTuple, Any
@@ -1616,6 +1616,15 @@ class CO2Forcing:
     # The default 1.0 keeps the historical pure-CO2 behaviour. The 3-D state
     # carries no composition field, so this is a uniform, constant fraction.
     co2_mole_fraction: float = 1.0
+    # Molar mass (g/mol) of the non-condensable background gas (default N2).
+    # Converts co2_mole_fraction into the available CO2 mass fraction for
+    # single-step condensation caps without prognostic composition tracking.
+    background_molar_mass_g_mol: float = 28.014
+
+
+def available_co2_mass_pa(ps_pa, cf):
+    """Pressure-equivalent CO2 mass (g * M_CO2, Pa) available in column ``ps_pa``."""
+    return co2_mass_fraction(cf.co2_mole_fraction, cf.background_molar_mass_g_mol) * ps_pa
 
 
 def co2_frost_point_k(pressure_pa):
@@ -1709,7 +1718,8 @@ def _co2_surface_tendencies(
         subl_pa_s = cf.exchange_rate_pa_s_per_k * above * ice_gate
     # Positivity limiter for the explicit phase-change tendency. The configured
     # interval is the maximum physics step supported by this forcing.
-    cond_pa_s = jnp.minimum(cond_pa_s, jnp.clip(p_co2_pa, 0.0, None) / cf.exchange_timestep_s)
+    co2_mass_pa = available_co2_mass_pa(ps_pa[0], cf)
+    cond_pa_s = jnp.minimum(cond_pa_s, jnp.clip(co2_mass_pa, 0.0, None) / cf.exchange_timestep_s)
     subl_pa_s = jnp.minimum(subl_pa_s, jnp.clip(ice_pa[0], 0.0, None) / cf.exchange_timestep_s)
     net_pa_s = cond_pa_s - subl_pa_s                                   # (n_lon,n_lat), >0 = condensing
 
@@ -1877,7 +1887,8 @@ def forced_co2_primitive_equations(
         specs = physics_specs(body)
     for name in ("atmospheric_condensation_timescale_s", "exchange_timestep_s",
                  "cloud_particle_radius_m", "cloud_ice_density_kg_m3", "cloud_ice_heat_capacity_j_kg_k",
-                 "latent_heat_j_kg", "gravity_m_s2", "thermal_inertia"):
+                 "latent_heat_j_kg", "gravity_m_s2", "thermal_inertia",
+                 "background_molar_mass_g_mol"):
         value = getattr(co2_forcing, name)
         if not np.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be finite and positive")

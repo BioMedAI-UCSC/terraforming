@@ -363,3 +363,71 @@ def test_issue_77_saturation_adjustment_uses_co2_partial_pressure():
         dataclasses.replace(cf, co2_mole_fraction=.5))
     for actual, expected in zip(mixed, (t, ps, q, wind), strict=True):
         np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("operator", ["saturation", "finite_rate"])
+def test_issue_133_atmospheric_condensation_respects_available_co2_mass(operator):
+    # Regression (#133): 610 Pa, 95 K column with x_CO2=1e-3 in N2 must condense
+    # nonzero ice without exceeding available CO2 mass (~0.958 Pa, not ~11.53 Pa).
+    sigma = (np.arange(12) + .5) / 12
+    dsigma = np.full(12, 1. / 12)
+    ps = jnp.full((1, 1), 610.)
+    t = jnp.full((12, 1, 1), 95.)
+    q = jnp.zeros_like(t)
+    wind = jnp.zeros((2, *t.shape))
+    default_cf = co2_forcing()
+    base_cf = dataclasses.replace(
+        default_cf, co2_mole_fraction=1.e-3,
+        exchange_timestep_s=default_cf.atmospheric_condensation_timescale_s)
+    heavy_cf = dataclasses.replace(base_cf, background_molar_mass_g_mol=88.02)
+
+    for cf, ceiling_pa in ((base_cf, .958), (heavy_cf, .31)):
+        expected_drop = float(physics.available_co2_mass_pa(ps[0, 0], cf))
+        assert expected_drop < ceiling_pa
+        if operator == "saturation":
+            t_new, ps_new, q_new, wind_new = clouds.saturation_adjustment(
+                t, ps, q, wind, sigma, dsigma, BODY, cf)
+            drop_pa = float(ps[0, 0] - ps_new[0, 0])
+            assert float(jnp.min(q_new)) > 0.
+            before = clouds.column_budgets(t, ps, q, wind, sigma, dsigma, BODY, cf)
+            after = clouds.column_budgets(t_new, ps_new, q_new, wind_new, sigma, dsigma, BODY, cf)
+            for b, a in zip(before, after, strict=True):
+                np.testing.assert_allclose(a, b, rtol=1.e-12, atol=1.e-12)
+        else:
+            frost = physics.co2_frost_point_k(
+                cf.co2_mole_fraction * jnp.asarray(sigma)[:, None, None] * ps[None])
+            rates = clouds.phase_exchange(t, ps, q, wind, frost, sigma, dsigma, BODY, cf)
+            drop_pa = float(-cf.exchange_timestep_s * rates[1][0, 0])
+            assert float(jnp.min(rates[2])) > 0.
+        assert 0. < drop_pa <= expected_drop + 1.e-12
+        assert np.isclose(drop_pa, expected_drop, rtol=1.e-12)
+        assert drop_pa < ceiling_pa
+
+
+def test_issue_133_mass_fraction_surface_cap_and_pure_co2_cap():
+    default_cf = co2_forcing()
+    assert default_cf.background_molar_mass_g_mol == 28.014
+    assert clouds.co2_mass_fraction(1., 28.014) == 1.
+    assert clouds.co2_mass_fraction(1., 88.02) == 1.
+    assert np.isclose(clouds.co2_mass_fraction(.5, 88.02), 1. / 3.)
+    dilute_n2 = dataclasses.replace(default_cf, co2_mole_fraction=1.e-3)
+    dilute_heavy = dataclasses.replace(dilute_n2, background_molar_mass_g_mol=88.02)
+    assert np.isclose(physics.available_co2_mass_pa(610., default_cf), 610.)
+    assert .610 < physics.available_co2_mass_pa(610., dilute_n2) < .958
+    assert physics.available_co2_mass_pa(610., dilute_heavy) < .610
+    for bad in (0., -28.014, np.nan, np.inf):
+        with pytest.raises(ValueError, match="background_molar_mass_g_mol"):
+            clouds.co2_mass_fraction(.5, bad)
+    sigma = (np.arange(12) + .5) / 12
+    dsigma = np.full(12, 1. / 12)
+    ps = jnp.full((1, 1), 610.)
+    t = jnp.full((12, 1, 1), 40.)
+    q = jnp.zeros_like(t)
+    wind = jnp.zeros((2, *t.shape))
+    pure_n2 = clouds.saturation_adjustment(t, ps, q, wind, sigma, dsigma, BODY, default_cf)
+    pure_heavy = clouds.saturation_adjustment(
+        t, ps, q, wind, sigma, dsigma, BODY,
+        dataclasses.replace(default_cf, background_molar_mass_g_mol=88.02))
+    assert np.isclose(float(ps[0, 0] - pure_n2[1][0, 0]), .1 * 610., rtol=1.e-12)
+    for a, b in zip(pure_n2, pure_heavy, strict=True):
+        np.testing.assert_array_equal(a, b)

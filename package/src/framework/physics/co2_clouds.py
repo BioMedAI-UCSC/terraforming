@@ -13,6 +13,16 @@ import numpy as np
 from src.framework.gcm._dinosaur import jax, jnp
 
 CO2_CLOUD_TRACER = "co2_cloud_ice"
+CO2_MOLAR_MASS_G_MOL = 44.01
+DEFAULT_BACKGROUND_MOLAR_MASS_G_MOL = 28.014
+
+
+def co2_mass_fraction(co2_mole_fraction, background_molar_mass_g_mol=DEFAULT_BACKGROUND_MOLAR_MASS_G_MOL):
+    """CO2 mass fraction from mole fraction and background gas molar mass (g/mol)."""
+    if not np.isfinite(background_molar_mass_g_mol) or background_molar_mass_g_mol <= 0:
+        raise ValueError("background_molar_mass_g_mol must be finite and positive")
+    co2_mass = co2_mole_fraction * CO2_MOLAR_MASS_G_MOL
+    return co2_mass / (co2_mass + (1. - co2_mole_fraction) * background_molar_mass_g_mol)
 
 
 def geopotential_matrix(sigma, gas_constant):
@@ -53,7 +63,8 @@ def phase_exchange(temperature, ps_pa, ice_ratio, wind, frost_k, sigma, dsigma, 
 
     Gas mass moves between sigma layers when condensation changes surface
     pressure. Donor-cell fluxes carry the same enthalpy and momentum as that
-    mass. Warm ice can sublimate; only available condensate can return to gas.
+    mass. Warm ice can sublimate; only available CO2 gas can condense and only
+    available condensate can return to gas.
     Returned rates conserve column mass, enthalpy+ice potential+kinetic energy,
     and horizontal momentum. Dry-core truncation errors are outside this operator.
     """
@@ -61,8 +72,10 @@ def phase_exchange(temperature, ps_pa, ice_ratio, wind, frost_k, sigma, dsigma, 
         temperature, ps_pa, ice_ratio, sigma, dsigma, body, cf)
     latent = cf.latent_heat_j_kg + (body.cp_j_kg_k - cf.cloud_ice_heat_capacity_j_kg_k) * temperature
     desired = capacity * (frost_k - temperature) / latent / cf.atmospheric_condensation_timescale_s
+    available_co2 = co2_mass_fraction(
+        cf.co2_mole_fraction, cf.background_molar_mass_g_mol) * jnp.maximum(gas, 0.)
     phase = jnp.clip(desired, -jnp.maximum(ice, 0.) / cf.exchange_timestep_s,
-                     gas / cf.exchange_timestep_s)
+                     available_co2 / cf.exchange_timestep_s)
     total = jnp.sum(phase, axis=0)
     dgas = -dsigma[:, None, None] * total
     # Positive interface flux points down; boundary fluxes are exactly zero.
@@ -154,13 +167,16 @@ def saturation_adjustment(temperature, ps_pa, ice_ratio, wind, sigma, dsigma, bo
     Ames uses the predicted temperature to form ice and release latent heat.
     Here each sweep remaps gas, ice, energy and momentum onto the changed sigma
     masses. The finite heat solve includes ice height and mixing dissipation.
-    A transported budget limits net condensation to 10% of initial gas per step.
+    A transported budget limits net condensation per step to the smaller of
+    10% of initial gas and the available CO2 mass fraction.
     """
     from src.framework.physics.gcm import co2_frost_point_k
     sigma_array = jnp.asarray(sigma)[:, None, None]
     weights = jnp.asarray(dsigma)[:, None, None]
     gas = ps_pa[None] * weights / body.gravity_m_s2
-    initial = (temperature, ps_pa, ice_ratio, wind, .1 * gas)
+    budget_fraction = jnp.minimum(
+        .1, co2_mass_fraction(cf.co2_mole_fraction, cf.background_molar_mass_g_mol))
+    initial = (temperature, ps_pa, ice_ratio, wind, budget_fraction * gas)
 
     def sweep(state, _):
         t, ps, q, velocity, remaining = state
