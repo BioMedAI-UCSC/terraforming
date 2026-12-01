@@ -431,3 +431,79 @@ def test_issue_133_mass_fraction_surface_cap_and_pure_co2_cap():
     assert np.isclose(float(ps[0, 0] - pure_n2[1][0, 0]), .1 * 610., rtol=1.e-12)
     for a, b in zip(pure_n2, pure_heavy, strict=True):
         np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("operator", ["saturation", "finite_rate"])
+def test_issue_133_simultaneous_surface_and_cloud_condensation_share_co2_budget(operator):
+    coords, specs, state = model()
+    grid = coords.horizontal
+    reference = jnp.asarray(reference_temperature(coords, BODY))[:, None, None]
+    pressure_scale = float(specs.dimensionalize(1., scales.units.pascal).magnitude)
+    ps0 = jnp.exp(grid.to_nodal(state.dynamics.log_surface_pressure))[0] * pressure_scale
+    default_cf = co2_forcing()
+    dt = default_cf.atmospheric_condensation_timescale_s
+    base_cf = dataclasses.replace(
+        default_cf, co2_mole_fraction=1.e-3, escape_rate_kg_s=0.,
+        exchange_timestep_s=dt)
+    avail = float(physics.available_co2_mass_pa(ps0[0, 0], base_cf))
+    cold_air = jnp.full((4,) + grid.nodal_shape, 90.)
+    cold_state = state._replace(dynamics=dataclasses.replace(
+        state.dynamics, temperature_variation=grid.to_modal(cold_air - reference)))
+
+    if operator == "finite_rate":
+        frost_surf = float(physics.co2_frost_point_k(base_cf.co2_mole_fraction * ps0[0, 0]))
+        cold_state = cold_state._replace(
+            surface_temperature=jnp.full_like(cold_state.surface_temperature, frost_surf - 20.))
+        forcing = dataclasses.replace(radiative_forcing(diurnal=False), sensible_heat_transfer_w_m2_k=0.)
+        time_scale = 1. / float(specs.nondimensionalize(1. * scales.units.second))
+        dsigma = jnp.asarray(np.diff(np.asarray(coords.vertical.boundaries, dtype=float)))[:, None, None]
+        for surface_share, rate_factor in ((.5, .5), (1., 2.)):
+            cf = dataclasses.replace(
+                base_cf, atmospheric_saturation_adjustment=False, energy_limited=False,
+                supply_scale_pa=.001, exchange_rate_pa_s_per_k=rate_factor * avail / (dt * 20.))
+            tendency = physics.forced_co2_primitive_equations(
+                coords, BODY, forcing, cf, specs=specs).explicit_terms(cold_state)
+            surface_drop = float(jnp.max(specs.dimensionalize(
+                tendency.co2_ice[0], scales.units.pascal / scales.units.second).magnitude)) * dt
+            cloud_rate = tracer_to_nodal(grid, tendency.dynamics.tracers[clouds.CO2_CLOUD_TRACER]) / time_scale
+            cloud_drop = float(jnp.max(ps0 * jnp.sum(dsigma * cloud_rate, axis=0))) * dt
+            total_drop = float(jnp.max(
+                -grid.to_nodal(tendency.dynamics.log_surface_pressure)[0] * ps0 / time_scale)) * dt
+            assert np.isclose(surface_drop, surface_share * avail, rtol=1.e-6)
+            assert np.isclose(surface_drop + cloud_drop, total_drop, rtol=1.e-10)
+            assert total_drop <= avail + 1.e-9
+            assert np.isclose(total_drop, avail, rtol=1.e-9)
+            if surface_share < 1.:
+                assert np.isclose(cloud_drop, (1. - surface_share) * avail, rtol=1.e-6)
+            else:
+                assert np.isclose(cloud_drop, 0., atol=1.e-12)
+    else:
+        # Seed cloud that settles in the same step to verify the post-step budget
+        # uses pre-settling surface frost delta, not newly settled cloud ice.
+        q0 = jnp.full((4,) + grid.nodal_shape, 1.e-3)
+        seeded = cold_state._replace(dynamics=dataclasses.replace(
+            cold_state.dynamics, tracers={clouds.CO2_CLOUD_TRACER: grid.to_modal(q0)}))
+        for surface_share in (.5, 1.):
+            deposit_pa = surface_share * avail
+            def surface_step(s, deposit=deposit_pa):
+                ps_before = jnp.exp(grid.to_nodal(s.dynamics.log_surface_pressure)) * pressure_scale
+                ps_after = ps_before - deposit
+                q_scaled = tracer_to_nodal(grid, s.dynamics.tracers[clouds.CO2_CLOUD_TRACER]) * (ps_before / ps_after)
+                return s._replace(
+                    dynamics=dataclasses.replace(
+                        s.dynamics,
+                        log_surface_pressure=s.dynamics.log_surface_pressure
+                        + grid.to_modal(jnp.log(ps_after / ps_before)),
+                        tracers={clouds.CO2_CLOUD_TRACER: grid.to_modal(q_scaled)}),
+                    co2_ice=s.co2_ice + deposit / pressure_scale)
+            step = physics.positivity_preserving_co2_step(
+                surface_step, coords, specs, body=BODY, co2_forcing=base_cf, dt_seconds=300.)
+            final = jax.jit(step)(seeded)
+            ps_final = jnp.exp(grid.to_nodal(final.dynamics.log_surface_pressure))[0] * pressure_scale
+            total_drop = float(jnp.max(ps0 - ps_final))
+            final_frost_pa = float(jnp.min(specs.dimensionalize(final.co2_ice[0], scales.units.pascal).magnitude))
+            assert final_frost_pa > deposit_pa
+            assert total_drop <= avail + 1.e-9
+            assert np.isclose(total_drop, avail, rtol=1.e-9)
+            if surface_share < 1.:
+                assert total_drop > deposit_pa + 1.e-6

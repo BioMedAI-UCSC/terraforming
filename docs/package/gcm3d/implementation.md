@@ -103,6 +103,10 @@ caps in surface exchange, finite-rate cloud exchange, and saturation adjustment
 convert `co2_mole_fraction` to a CO₂ mass fraction (44.01 g/mol CO₂ vs.
 `background_molar_mass_g_mol`, default 28.014 g/mol N₂; saturation adjustment
 carries the smaller of that mass fraction and 10% of initial gas across sweeps).
+Within a step, finite-rate cloud exchange receives the column CO₂ budget left
+after surface frost tendency (`max(0, y·p_s − S)`), and post-step saturation
+accounts for pre-settling net surface deposition `S > 0` via
+`max(0, y·p_s − (1 − y)·S)`, preserving pure-CO₂ behavior when `y = 1`.
 The fraction is a single constant: the 3-D state carries no prognostic
 composition field across steps, so condensation does not change the mixture and
 gases are not transported separately. `energy_limited`

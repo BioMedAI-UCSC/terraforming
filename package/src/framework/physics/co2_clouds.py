@@ -58,7 +58,8 @@ def layer_properties(temperature, ps_pa, ice_ratio, sigma, dsigma, body, cf):
     return gas, ice, geometry, gas_enthalpy, ice_enthalpy, capacity
 
 
-def phase_exchange(temperature, ps_pa, ice_ratio, wind, frost_k, sigma, dsigma, body, cf):
+def phase_exchange(temperature, ps_pa, ice_ratio, wind, frost_k, sigma, dsigma, body, cf,
+                   available_co2_pa=None):
     """Gas/ice exchange with sigma-grid redistribution and heat/momentum fluxes.
 
     Gas mass moves between sigma layers when condensation changes surface
@@ -76,6 +77,15 @@ def phase_exchange(temperature, ps_pa, ice_ratio, wind, frost_k, sigma, dsigma, 
         cf.co2_mole_fraction, cf.background_molar_mass_g_mol) * jnp.maximum(gas, 0.)
     phase = jnp.clip(desired, -jnp.maximum(ice, 0.) / cf.exchange_timestep_s,
                      available_co2 / cf.exchange_timestep_s)
+    if available_co2_pa is not None:
+        column_limit = jnp.maximum(available_co2_pa, 0.) / body.gravity_m_s2 / cf.exchange_timestep_s
+        condensing_total = jnp.sum(jnp.maximum(phase, 0.), axis=0)
+        allowed_condensing = jnp.maximum(column_limit - jnp.sum(jnp.minimum(phase, 0.), axis=0), 0.)
+        scale = jnp.where(
+            condensing_total > allowed_condensing,
+            allowed_condensing / jnp.where(condensing_total > 0., condensing_total, 1.),
+            1.)
+        phase = jnp.where(phase > 0., phase * scale[None], phase)
     total = jnp.sum(phase, axis=0)
     dgas = -dsigma[:, None, None] * total
     # Positive interface flux points down; boundary fluxes are exactly zero.
@@ -161,22 +171,26 @@ def _remap_extensive(gas, target_gas, quantities):
     return mapped.transpose(1, 2, 0).reshape((count, n) + spatial)
 
 
-def saturation_adjustment(temperature, ps_pa, ice_ratio, wind, sigma, dsigma, body, cf):
+def saturation_adjustment(temperature, ps_pa, ice_ratio, wind, sigma, dsigma, body, cf,
+                          available_co2_pa=None):
     """Conservative post-dynamics CO2 saturation adjustment on the sigma grid.
 
     Ames uses the predicted temperature to form ice and release latent heat.
     Here each sweep remaps gas, ice, energy and momentum onto the changed sigma
     masses. The finite heat solve includes ice height and mixing dissipation.
     A transported budget limits net condensation per step to the smaller of
-    10% of initial gas and the available CO2 mass fraction.
+    10% of initial gas and the available CO2 mass (optionally reduced by
+    surface condensation via ``available_co2_pa``).
     """
     from src.framework.physics.gcm import co2_frost_point_k
     sigma_array = jnp.asarray(sigma)[:, None, None]
     weights = jnp.asarray(dsigma)[:, None, None]
-    gas = ps_pa[None] * weights / body.gravity_m_s2
     budget_fraction = jnp.minimum(
         .1, co2_mass_fraction(cf.co2_mole_fraction, cf.background_molar_mass_g_mol))
-    initial = (temperature, ps_pa, ice_ratio, wind, budget_fraction * gas)
+    budget_pa = budget_fraction * jnp.maximum(ps_pa, 0.)
+    if available_co2_pa is not None:
+        budget_pa = jnp.minimum(budget_pa, jnp.maximum(available_co2_pa, 0.))
+    initial = (temperature, ps_pa, ice_ratio, wind, budget_pa[None] * weights / body.gravity_m_s2)
 
     def sweep(state, _):
         t, ps, q, velocity, remaining = state
