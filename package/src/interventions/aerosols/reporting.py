@@ -48,6 +48,11 @@ class WarmingWindow:
         return window
 
 
+def write_report(output,report):
+    if output is not None:
+        output.write(json.dumps(report,allow_nan=False)+'\n');output.flush()
+
+
 def stream_run(state,step,n_steps,coords,specs,body,particle,*,report_every=100,
                output=None,should_stop=lambda:False):
     """Yield bounded reports; state advances continuously and no step history is kept.
@@ -59,6 +64,7 @@ def stream_run(state,step,n_steps,coords,specs,body,particle,*,report_every=100,
     for index in range(n_steps):
         if should_stop():
             report=diagnostics(state,coords,specs,body,particle);report['status']='stopped'
+            write_report(output,report)
             yield state,report
             return
         candidate=step(state)
@@ -70,13 +76,13 @@ def stream_run(state,step,n_steps,coords,specs,body,particle,*,report_every=100,
             attempted_time=float(candidate.elapsed_seconds)
             report=diagnostics(state,coords,specs,body,particle)
             report['status']=failure
-            report['attempted_elapsed_seconds']=attempted_time
+            report['attempted_elapsed_seconds']=attempted_time if math.isfinite(attempted_time) else None
             report['last_valid_elapsed_seconds']=float(state.elapsed_seconds)
+            write_report(output,report)
             yield state,report
             return
         state=candidate
         if (index+1)%report_every==0 or index==n_steps-1:
             report['status']='completed' if index==n_steps-1 else 'running'
-            if output is not None:
-                output.write(json.dumps(report,allow_nan=False)+'\n');output.flush()
+            write_report(output,report)
             yield state,report
