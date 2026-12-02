@@ -25,7 +25,7 @@ from mars_calibration import driver as d
 from src.framework.neural import NeuralTendency, state_features, fit_normalization
 from src.framework.gcm.restart import save_restart
 from paper_calibration import bounded_fit, paired_block_interval
-from mars_calibration.provenance import snapshot_sources
+from mars_calibration.provenance import snapshot_sources, source_hashes
 
 
 def digest(path):
@@ -428,7 +428,7 @@ def main():
                          "prescribed dust; no water cycle or cloud radiation",
                          "projected inventory residual is an enforced constraint, not independent conservation"]),
         source_snapshot=snapshot_sources(ROOT,args.output),
-        source_hashes={str(f.relative_to(ROOT)): digest(f) for folder in (ROOT/'scripts', ROOT/'package/src', ROOT/'apps/mars-calibration') for f in folder.rglob('*.py')}))
+        source_hashes=source_hashes(ROOT)))
     try:
         if args.task == "prepare-synthetic": prepare(model, args)
         elif args.task == "gradients": gradients(model, args)

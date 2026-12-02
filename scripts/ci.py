@@ -12,7 +12,7 @@ MODULES = {
     'dynamics': 'architecture benchmarks body co2_projection '
         'coordinates dynamics hydrostatic_initialization maps mars_clocks orbit physics reference_constants '
         'restart specs submission topography vertical_grid',
-    'radiation': 'collision_absorption correlated_k extended_radiation frost_radiation '
+    'radiation': 'assets collision_absorption correlated_k extended_radiation frost_radiation '
         'nonlte_cooling optical_depth particle_optics radiation_grid radiative_transfer scattering_transfer '
         'simple_radiation solar_geometry spectral_flux',
     'surface': 'atmospheric_condensation boundary_layer co2_clouds co2_exchange co2_microphysics column_physics dry_convection '

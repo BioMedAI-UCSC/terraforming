@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import platform
 from pathlib import Path
-import shutil
 import subprocess
 
 
@@ -28,8 +28,30 @@ def hardware(devices):
                 devices=[dict(id=str(d),platform=d.platform,kind=d.device_kind) for d in devices])
 
 
+def source_files(root):
+    """Science Python files and the numerical assets packaged with physics."""
+    root=Path(root)
+    paths={p for folder in ('scripts','package/src','apps/mars-calibration')
+        for p in (root/folder).rglob('*.py')}
+    physics=root/'package/src/framework/physics'
+    paths.update(physics.glob('*.npz'))
+    paths.update((physics/'licenses').glob('*.txt'))
+    return sorted(paths)
+
+
+def source_hashes(root):
+    root=Path(root)
+    return {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files(root)}
+
+
+def validate_resume_identity(path,identity):
+    path=Path(path)
+    if path.exists() and json.loads(path.read_text())['identity']!=identity:
+        raise ValueError('source, inputs or numerical configuration changed; use a new output directory')
+
+
 def snapshot_sources(root,output):
-    """Keep source bytes, including uncommitted/new Python files, with each run.
+    """Keep science source and packaged asset bytes, including local changes.
 
     A commit ID and dirty=True do not identify the executed source. Restrict the
     snapshot to science-code directories; no environment variables or credentials
@@ -37,12 +59,12 @@ def snapshot_sources(root,output):
     """
     root,output=Path(root),Path(output)
     records=[]
-    for folder in ('scripts','package/src','apps/mars-calibration'):
-        for source in sorted((root/folder).rglob('*.py')):
-            relative=source.relative_to(root)
-            target=output/'source-snapshot'/relative
-            target.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(source,target)
-            records.append(dict(path=str(relative),snapshot=str(target.relative_to(output)),
-                                sha256=hashlib.sha256(target.read_bytes()).hexdigest()))
+    for source in source_files(root):
+        relative=source.relative_to(root)
+        target=output/'source-snapshot'/relative
+        target.parent.mkdir(parents=True,exist_ok=True)
+        content=source.read_bytes()
+        target.write_bytes(content)
+        records.append(dict(path=str(relative),snapshot=str(target.relative_to(output)),
+                            sha256=hashlib.sha256(content).hexdigest()))
     return records

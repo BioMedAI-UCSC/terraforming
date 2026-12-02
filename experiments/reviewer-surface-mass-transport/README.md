@@ -1,5 +1,7 @@
 # Surface CO2 mass transport: matched annual controls
 
+Current launches require [CPU preparation and measured parallel controls](../../docs/deployments/reviewer-campaigns.md). The source-pinned jobs described below are historical.
+
 Run the same T21/L12, MOLA/TES/dust annual protocol as the archived source
 d9247914c7bb71c8611b00921c9295bf83d48b24. Change only the surface gas-exchange
 coupling: include sigma redistribution, transported enthalpy/cloud/momentum,

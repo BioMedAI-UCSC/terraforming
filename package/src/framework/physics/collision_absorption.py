@@ -5,14 +5,13 @@ by NASA. NASA Open Source Agreement 1.3; see the repository's reference license.
 """
 from functools import lru_cache
 from pathlib import Path
-import numpy as np
 from src.framework.gcm._dinosaur import jnp
+from src.framework.physics.assets import load_npz
 
 
 @lru_cache(maxsize=1)
 def load_tables():
-    with np.load(Path(__file__).with_name('collision_absorption_tables.npz'),allow_pickle=False) as archive:
-        return {name:archive[name] for name in archive.files}
+    return load_npz(Path(__file__).with_name('collision_absorption_tables.npz'))
 
 
 def interpolate_coefficients(table,temperature):

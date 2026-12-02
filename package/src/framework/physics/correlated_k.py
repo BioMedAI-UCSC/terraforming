@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from src.framework.gcm._dinosaur import jnp
+from src.framework.physics.assets import load_npz
 
 CO2_COLUMN_FACTOR_PER_MBAR = 3.51e22
 _ASSET = Path(__file__).with_name("co2_12band_tables.npz")
@@ -25,12 +26,7 @@ DUST_IR_ASYMMETRY = jnp.array([0.004, 0.030, 0.095, 0.214, 0.316])
 @lru_cache(maxsize=1)
 def load_ames_co2_tables() -> dict[str, np.ndarray]:
     """Load the compact, reproducibly staged dry-CO2 table asset once."""
-    if not _ASSET.exists():
-        raise FileNotFoundError(
-            f"missing {_ASSET}; run scripts/stage_co2_radiation_tables.py"
-        )
-    with np.load(_ASSET, allow_pickle=False) as archive:
-        return {name: archive[name] for name in archive.files}
+    return load_npz(_ASSET)
 
 
 def load_ames_co2_tables_jax() -> dict[str, object]:
@@ -53,8 +49,7 @@ def load_radiation_tables(mode='12band'):
     if mode=='12band': return load_ames_co2_tables()
     if mode not in ('15band','extended'):
         raise ValueError('radiation mode must be 12band, 15band or extended')
-    with np.load(_ASSET.with_name(f'co2_{mode}_tables.npz'),allow_pickle=False) as archive:
-        return {name:archive[name] for name in archive.files}
+    return load_npz(_ASSET.with_name(f'co2_{mode}_tables.npz'))
 
 
 def radiation_tables_jax(mode='12band'):

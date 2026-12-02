@@ -7,12 +7,12 @@ from functools import lru_cache
 from pathlib import Path
 import numpy as np
 from src.framework.gcm._dinosaur import jnp
+from src.framework.physics.assets import load_npz
 
 
 @lru_cache(maxsize=1)
 def load_grids():
-    with np.load(Path(__file__).with_name('vertical_grid_coefficients.npz'),allow_pickle=False) as opened:
-        return {name:opened[name].copy() for name in opened.files}
+    return load_npz(Path(__file__).with_name('vertical_grid_coefficients.npz'))
 
 
 def supported_layers():
