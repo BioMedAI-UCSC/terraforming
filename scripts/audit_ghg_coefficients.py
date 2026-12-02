@@ -36,8 +36,8 @@ def audit(reference):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path,
-        default=Path(__file__).resolve().parents[1] / "iclr-results/07-review-completion/compound-sources.json")
+    parser.add_argument("--reference", type=Path, required=True,
+        help="independently sourced IPCC/Marinova JSON; see docs/scripts/ghg-audit.md")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = audit(json.loads(args.reference.read_text()))

@@ -8,8 +8,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple,Any
 
-import numpy as np
 from src.framework.gcm._dinosaur import jax,jnp
+from src.framework.physics.assets import load_npz
 
 
 class ParticleOptics(NamedTuple):
@@ -20,8 +20,7 @@ class ParticleOptics(NamedTuple):
 
 @lru_cache(maxsize=1)
 def load_tables():
-    with np.load(Path(__file__).with_name('particle_optical_tables.npz'),allow_pickle=False) as archive:
-        return {name:archive[name] for name in archive.files}
+    return load_npz(Path(__file__).with_name('particle_optical_tables.npz'))
 
 
 def _radius(mass,number,density,active,*,deviation=0.):

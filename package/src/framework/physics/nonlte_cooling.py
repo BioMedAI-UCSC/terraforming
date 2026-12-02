@@ -5,14 +5,14 @@ by NASA. NASA Open Source Agreement 1.3; see the repository's reference license.
 """
 from functools import lru_cache
 from pathlib import Path
-import numpy as np
 from src.framework.gcm._dinosaur import jax,jnp
+from src.framework.physics.assets import load_npz
 
 
 @lru_cache(maxsize=1)
 def reference_atmosphere():
-    with np.load(Path(__file__).with_name('nonlte_reference.npz'),allow_pickle=False) as data:
-        return {name:np.array(data[name]) for name in data.files if name!='source_git_blob'}
+    data=load_npz(Path(__file__).with_name('nonlte_reference.npz'))
+    return {name:value for name,value in data.items() if name!='source_git_blob'}
 
 
 def interpolate_profile(log_pressure,reference_log_pressure,values):

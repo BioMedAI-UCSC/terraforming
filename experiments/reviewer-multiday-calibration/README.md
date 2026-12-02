@@ -1,5 +1,7 @@
 # Five-sol held-out accuracy experiment
 
+Current launches require [CPU preparation and measured parallel controls](../../docs/deployments/reviewer-campaigns.md). The source-pinned jobs described below are historical.
+
 The campaign first runs a paired fifteen-sol winter control at Ls270 with
 MOLA terrain, TES surface fields, seasonal dust, and the same initial state.
 The current protocol compares saturation adjustment, finite-rate atmospheric

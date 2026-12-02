@@ -10,6 +10,9 @@ layout and integration interfaces as needed for Dinosaur. Kernel agreement,
 global climate agreement, gradient accuracy and speed are separate checks.
 No complete-model equivalence or speed claim has passed yet.
 
+For the original PR #137 five-sol T21/T42 rows, see the
+[device, numerical settings and daily water archive](reference-results.md).
+
 All 48 validators passed on Ubuntu 24.04 with gfortran 13 at `09e8c105` in the
 [Linux parity run](https://github.com/BioMedAI-UCSC/terraforming/actions/runs/44956196319).
 Seven archived reports were copied from that run because their recorded source

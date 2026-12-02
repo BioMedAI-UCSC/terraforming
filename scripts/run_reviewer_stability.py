@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "apps/mars-calibration"))
 
 import numpy as np
 import xarray as xr
-from mars_calibration.provenance import hardware, snapshot_sources
+from mars_calibration.provenance import hardware, snapshot_sources, source_hashes, validate_resume_identity
 from src.framework.gcm._dinosaur import jax, jnp, scales, spherical_harmonic
 from src.framework.gcm.coordinates import coordinate_system
 from src.framework.gcm.dynamics import reference_temperature, stepper
@@ -96,15 +96,12 @@ def main():
     advance = physics.positivity_preserving_co2_step(raw, coords, specs, body=BODY,
         co2_forcing=cf, dt_seconds=cfg["dt_seconds"], return_diagnostics=True)
     # Check identity before copying source bytes over a previous attempt.
-    source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for folder in ("scripts", "package/src", "apps/mars-calibration") for p in sorted((ROOT/folder).rglob("*.py"))}
-    identity = dict(case=args.case, grid=cfg, jax=jax.__version__, source_sha256=source_hashes,
+    identity = dict(case=args.case, grid=cfg, jax=jax.__version__, source_sha256=source_hashes(ROOT),
         forcing=dataclasses.asdict(forcing), co2_forcing=dataclasses.asdict(cf),
         input_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in args.inputs.iterdir() if p.is_file()})
     identity = json.loads(json.dumps(identity, default=lambda x: np.asarray(x).tolist()))
     configuration_path = args.output / "configuration.json"
-    if configuration_path.exists() and json.loads(configuration_path.read_text())["identity"] != identity:
-        raise ValueError("source, inputs or numerical configuration changed; use a new output directory")
+    validate_resume_identity(configuration_path,identity)
     source = snapshot_sources(ROOT, args.output)
     configuration_path.write_text(json.dumps(dict(case=args.case, grid=cfg, identity=identity,
         forcing=dataclasses.asdict(forcing), co2_forcing=dataclasses.asdict(cf), hardware=hardware(jax.devices()),

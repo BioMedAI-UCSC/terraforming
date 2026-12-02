@@ -7,8 +7,8 @@ the extended table bounds. See licenses/SATURATION-PRESSURE-NOTICE.txt.
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
-import numpy as np
 from src.framework.gcm._dinosaur import jax,jnp
+from src.framework.physics.assets import load_npz
 
 
 class VaporPressure(NamedTuple):
@@ -26,8 +26,7 @@ class Saturation(NamedTuple):
 
 @lru_cache(maxsize=1)
 def load_tables():
-    with np.load(Path(__file__).with_name('saturation_tables.npz'),allow_pickle=False) as data:
-        return {name:data[name].copy() for name in data.files}
+    return load_npz(Path(__file__).with_name('saturation_tables.npz'))
 
 
 def vapor_pressure(temperature,*,model='smithsonian',phase='blend'):
