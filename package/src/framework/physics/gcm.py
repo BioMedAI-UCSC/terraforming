@@ -39,8 +39,8 @@ must not be described as full LMD/JCM radiative fidelity. Requires the optional
 from __future__ import annotations
 
 from src.framework.physics.tracer_transport import tracer_to_nodal,tracer_from_nodal
-from src.framework.physics.co2_clouds import (CO2_CLOUD_TRACER,phase_exchange,
-    saturation_adjustment,settle,surface_exchange,column_budgets)
+from src.framework.physics.co2_clouds import (CO2_CLOUD_TRACER,co2_mass_fraction,
+    phase_exchange,saturation_adjustment,settle,surface_exchange,column_budgets)
 import dataclasses
 import math
 from typing import Callable, NamedTuple, Any
@@ -1610,6 +1610,21 @@ class CO2Forcing:
     cloud_particle_radius_m: float = 50.e-6
     cloud_ice_density_kg_m3: float = 1600.
     cloud_ice_heat_capacity_j_kg_k: float = 850.
+    # CO2 mole fraction of the atmosphere (0, 1]. Condensation depends on the
+    # CO2 partial pressure x_CO2 * p_s, not total p_s, so added non-condensable
+    # gases (N2, super-greenhouse gases) lower the frost point (issue #77).
+    # The default 1.0 keeps the historical pure-CO2 behaviour. The 3-D state
+    # carries no composition field, so this is a uniform, constant fraction.
+    co2_mole_fraction: float = 1.0
+    # Molar mass (g/mol) of the non-condensable background gas (default N2).
+    # Converts co2_mole_fraction into the available CO2 mass fraction for
+    # single-step condensation caps without prognostic composition tracking.
+    background_molar_mass_g_mol: float = 28.014
+
+
+def available_co2_mass_pa(ps_pa, cf):
+    """Pressure-equivalent CO2 mass (g * M_CO2, Pa) available in column ``ps_pa``."""
+    return co2_mass_fraction(cf.co2_mole_fraction, cf.background_molar_mass_g_mol) * ps_pa
 
 
 def co2_frost_point_k(pressure_pa):
@@ -1657,12 +1672,16 @@ def _co2_surface_tendencies(
     # Ice reservoir in Pa (dimensional) for gating and rates.
     ice_pa = specs.dimensionalize(ice_nd, _u.pascal).magnitude        # (1,n_lon,n_lat)
 
+    # Only the CO2 share of the column can condense (issue #77).
+    p_co2_pa = cf.co2_mole_fraction * ps_pa[0]
+
     # Frost point: pressure-dependent CO2 saturation temperature per cell (or the
-    # constant fallback). Using the local p_s makes the winter-pole cap form at the
-    # right temperature and respond as the atmosphere thickens/thins.
-    frost_k = (co2_frost_point_k(ps_pa[0]) if cf.use_pressure_frost
+    # constant fallback), evaluated at the CO2 partial pressure. Using the local
+    # p_CO2 makes the winter-pole cap form at the right temperature and respond
+    # as the atmosphere thickens/thins.
+    frost_k = (co2_frost_point_k(p_co2_pa) if cf.use_pressure_frost
                else cf.frost_point_k)
-    supply_gate = jnp.tanh(ps_pa[0] / cf.supply_scale_pa)
+    supply_gate = jnp.tanh(p_co2_pa / cf.supply_scale_pa)
     ice_gate = jnp.tanh(
         (1.0e-6 * jax.nn.softplus(ice_pa[0] / 1.0e-6)) / cf.ice_ref_pa
     )
@@ -1699,7 +1718,8 @@ def _co2_surface_tendencies(
         subl_pa_s = cf.exchange_rate_pa_s_per_k * above * ice_gate
     # Positivity limiter for the explicit phase-change tendency. The configured
     # interval is the maximum physics step supported by this forcing.
-    cond_pa_s = jnp.minimum(cond_pa_s, jnp.clip(ps_pa[0], 0.0, None) / cf.exchange_timestep_s)
+    co2_mass_pa = available_co2_mass_pa(ps_pa[0], cf)
+    cond_pa_s = jnp.minimum(cond_pa_s, jnp.clip(co2_mass_pa, 0.0, None) / cf.exchange_timestep_s)
     subl_pa_s = jnp.minimum(subl_pa_s, jnp.clip(ice_pa[0], 0.0, None) / cf.exchange_timestep_s)
     net_pa_s = cond_pa_s - subl_pa_s                                   # (n_lon,n_lat), >0 = condensing
 
@@ -1732,7 +1752,8 @@ def _co2_surface_tendencies(
     return d_logsp_modal, dice_nd, dT_latent_nd
 
 
-def _co2_atmospheric_tendencies(state, temperature_nodal, ps_pa, wind_nodal, coords, specs, body, cf):
+def _co2_atmospheric_tendencies(state, temperature_nodal, ps_pa, wind_nodal, coords, specs, body, cf,
+                                available_co2_pa=None):
     """Finite-rate phase change into a transported suspended-ice reservoir."""
     grid = coords.horizontal
     heat_zero = jnp.zeros_like(state.dynamics.temperature_variation)
@@ -1746,9 +1767,11 @@ def _co2_atmospheric_tendencies(state, temperature_nodal, ps_pa, wind_nodal, coo
     ice_ratio = tracer_to_nodal(grid,state.dynamics.tracers[CO2_CLOUD_TRACER])
     speed_scale = float(specs.dimensionalize(1., _u.meter / _u.second).magnitude)
     wind = jnp.stack(wind_nodal) * speed_scale
-    frost = co2_frost_point_k(jnp.asarray(sigma)[:, None, None] * ps_pa[None])
+    # Only the CO2 share of each layer's pressure condenses (issue #77).
+    frost = co2_frost_point_k(cf.co2_mole_fraction * jnp.asarray(sigma)[:, None, None] * ps_pa[None])
     heat, pressure, ice, momentum = phase_exchange(
-        temperature, ps_pa, ice_ratio, wind, frost, sigma, dsigma, body, cf)
+        temperature, ps_pa, ice_ratio, wind, frost, sigma, dsigma, body, cf,
+        available_co2_pa=available_co2_pa)
     time_scale = 1. / float(specs.nondimensionalize(1. * _u.second))
     vor, div = spherical_harmonic.uv_nodal_to_vor_div_modal(
         grid, momentum[0] * time_scale / speed_scale, momentum[1] * time_scale / speed_scale)
@@ -1757,7 +1780,7 @@ def _co2_atmospheric_tendencies(state, temperature_nodal, ps_pa, wind_nodal, coo
             grid.to_modal(ice * time_scale), vor, div)
 
 
-def adjust_co2_cloud_saturation(state, coords, specs, body, cf):
+def adjust_co2_cloud_saturation(state, coords, specs, body, cf, surface_condensation_pa=None):
     """Apply Ames-style saturation after dynamics and existing-cloud settling."""
     grid = coords.horizontal
     reference = jnp.asarray(reference_temperature(coords, body))[:, None, None]
@@ -1767,13 +1790,23 @@ def adjust_co2_cloud_saturation(state, coords, specs, body, cf):
     pressure = jnp.exp(grid.to_nodal(state.dynamics.log_surface_pressure))[0] * pressure_scale
     cloud = tracer_to_nodal(grid,state.dynamics.tracers[CO2_CLOUD_TRACER])
     sigma = np.asarray(coords.vertical.centers, dtype=float)
-    frost = co2_frost_point_k(jnp.asarray(sigma)[:, None, None] * pressure[None])
-    needs_adjustment = jnp.any((temperature < frost - 1.e-8) | ((cloud > 1.e-14) & (temperature > frost + 1.e-8)))
+    frost = co2_frost_point_k(cf.co2_mole_fraction * jnp.asarray(sigma)[:, None, None] * pressure[None])
+    available_co2_pa = None
+    if surface_condensation_pa is not None:
+        mass_fraction = co2_mass_fraction(cf.co2_mole_fraction, cf.background_molar_mass_g_mol)
+        deposited_pa = jnp.maximum(jnp.asarray(surface_condensation_pa), 0.)
+        available_co2_pa = jnp.maximum(
+            mass_fraction * pressure - (1. - mass_fraction) * deposited_pa, 0.)
+    can_condense = True if available_co2_pa is None else (available_co2_pa[None] > pressure[None] * 1.e-14)
+    needs_adjustment = jnp.any(
+        ((temperature < frost - 1.e-8) & can_condense)
+        | ((cloud > 1.e-14) & (temperature > frost + 1.e-8)))
     def adjust(_):
         wind = jnp.stack(spherical_harmonic.vor_div_to_uv_nodal(
             grid, state.dynamics.vorticity, state.dynamics.divergence)) * speed_scale
         t, ps, ice, velocity = saturation_adjustment(temperature, pressure, cloud, wind,
-            sigma, np.diff(np.asarray(coords.vertical.boundaries, dtype=float)), body, cf)
+            sigma, np.diff(np.asarray(coords.vertical.boundaries, dtype=float)), body, cf,
+            available_co2_pa=available_co2_pa)
         vor, div = spherical_harmonic.uv_nodal_to_vor_div_modal(
             grid, (velocity[0] - wind[0]) / speed_scale, (velocity[1] - wind[1]) / speed_scale)
         updated = state._replace(dynamics=dataclasses.replace(state.dynamics,
@@ -1866,10 +1899,14 @@ def forced_co2_primitive_equations(
         specs = physics_specs(body)
     for name in ("atmospheric_condensation_timescale_s", "exchange_timestep_s",
                  "cloud_particle_radius_m", "cloud_ice_density_kg_m3", "cloud_ice_heat_capacity_j_kg_k",
-                 "latent_heat_j_kg", "gravity_m_s2", "thermal_inertia"):
+                 "latent_heat_j_kg", "gravity_m_s2", "thermal_inertia",
+                 "background_molar_mass_g_mol"):
         value = getattr(co2_forcing, name)
         if not np.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be finite and positive")
+    if (not np.isfinite(co2_forcing.co2_mole_fraction)
+            or not 0 < co2_forcing.co2_mole_fraction <= 1):
+        raise ValueError("co2_mole_fraction must be in (0, 1]")
     if (not np.isfinite(co2_forcing.surface_exchange_pressure_ratio)
             or not 0 < co2_forcing.surface_exchange_pressure_ratio <= 1):
         raise ValueError("surface_exchange_pressure_ratio must be in (0, 1]")
@@ -1902,8 +1939,17 @@ def forced_co2_primitive_equations(
             available_surface_flux_w_m2=surface_flux,
             surface_pressure_pa=ps_pa,
         )
+        surface_cond_pa_s = jnp.maximum(
+            specs.dimensionalize(dice[0], _u.pascal / _u.second).magnitude, 0.0
+        )
+        remaining_co2_pa = jnp.maximum(
+            available_co2_mass_pa(ps_pa, co2_forcing)
+            - surface_cond_pa_s * co2_forcing.exchange_timestep_s,
+            0.0,
+        )
         atmospheric_heat, atmospheric_pressure, cloud_ice, cloud_vor, cloud_div = _co2_atmospheric_tendencies(
-            state, temperature_nodal, ps_pa, wind_nodal, coords, specs, body, co2_forcing
+            state, temperature_nodal, ps_pa, wind_nodal, coords, specs, body, co2_forcing,
+            available_co2_pa=remaining_co2_pa,
         )
         transport_heat, transport_ice, transport_vor, transport_div, dlatent_surface, ground_impulse = _co2_surface_transport(
             state, temperature_nodal, ps_pa, wind_nodal, dice, coords, specs, body, co2_forcing)
@@ -2177,7 +2223,11 @@ def positivity_preserving_co2_step(
         settled = projected
         if (co2_forcing is not None and co2_forcing.atmospheric_condensation
                 and co2_forcing.atmospheric_saturation_adjustment):
-            projected = adjust_co2_cloud_saturation(projected, coords, specs, body, co2_forcing)
+            surface_condensation_pa = specs.dimensionalize(
+                (frost_repaired.co2_ice - state.co2_ice)[0], _u.pascal).magnitude
+            projected = adjust_co2_cloud_saturation(
+                projected, coords, specs, body, co2_forcing,
+                surface_condensation_pa=surface_condensation_pa)
         saturation_adjusted = projected
 
         ps_nd = jnp.exp(grid.to_nodal(projected.dynamics.log_surface_pressure))
