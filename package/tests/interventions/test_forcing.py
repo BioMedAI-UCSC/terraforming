@@ -40,6 +40,23 @@ def _val(t: torch.Tensor) -> float:
 # compute_concentration_ppb
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("mass", [float("nan"), float("inf"), -1.0])
+def test_invalid_schedule_preserves_planet(mass):
+    mars = Mars()
+    pressure = mars.atmosphere.surface_pressure.clone()
+    composition = dict(mars.atmosphere.composition)
+    with pytest.raises(ValueError):
+        mars.inject({"CF4": 1.e9, "SF6": mass})
+    assert mars.atmosphere.surface_pressure == pressure
+    assert mars.atmosphere.composition == composition
+    assert mars._baseline_ghf is None
+
+
+def test_forcing_requires_full_column():
+    with pytest.raises(ValueError, match="total pressure"):
+        delta_F_from_composition({"CF4": _tensor(1.)}, _tensor(601.))
+
+
 class TestComputeConcentrationPpb:
 
     def test_zero_mass_gives_zero_ppb(self):

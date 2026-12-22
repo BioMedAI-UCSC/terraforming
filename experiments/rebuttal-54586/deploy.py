@@ -6,6 +6,20 @@ from pathlib import Path
 import subprocess
 import time
 
+def campaign_job(jobs, name, ref, tag, task, *, prepare):
+    options = ["--name", name + "-prepare" if prepare else name, "--pvc", name,
+        "--ref", ref, "--experiments", "experiments/rebuttal-54586", "--run-id", tag,
+        "--storage", "64Gi", "--cpu", "4", "--memory", "32Gi"]
+    options.extend(["--", task, "--prepare-only"] if prepare else ["--gpu", "--", task])
+    volume, job = jobs.manifests(jobs.parser().parse_args(options))["items"]
+    job["spec"]["backoffLimit"] = 0
+    job["metadata"]["labels"] = {"campaign": "aegis-54586", "task": task}
+    job["spec"]["template"]["metadata"]["labels"].update(job["metadata"]["labels"])
+    job["spec"]["template"]["spec"].pop("affinity")
+    job["metadata"]["finalizers"] = ["aegis.terraforming/retain-results"]
+    return volume, job
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--staged", type=Path, required=True)
@@ -24,22 +38,13 @@ def main():
     def read(*args):
         return json.loads(subprocess.check_output([*kube, *args, "-o", "json"], text=True))
 
-    campaigns, mounts, volumes = [], [], []
+    preparations, campaigns, mounts, volumes = [], [], [], []
     for task in ("projected", "unprojected", "spatial", "radiation", "heating", "stability"):
         name = f"aegis-54586-{task}-{a.tag}"
-        parsed = jobs.parser().parse_args(["--name", name, "--ref", a.ref, "--experiments",
-            "experiments/rebuttal-54586", "--run-id", a.tag, "--storage", "64Gi",
-            "--cpu", "4", "--memory", "32Gi", "--gpu", "--", task])
-        body = jobs.manifests(parsed)
-        job = body["items"][1]
-        job["spec"]["backoffLimit"] = 0
-        job["metadata"]["labels"] = {"campaign": "aegis-54586", "task": task}
-        job["spec"]["template"]["metadata"]["labels"].update(job["metadata"]["labels"])
-        job["spec"]["template"]["spec"].pop("affinity")
-        apply(body["items"][0])
-        # Nautilus injects Job TTLs and six-hour deadlines on standalone Pods.
-        # Managed Pods have no deadline; this finalizer prevents timed Job deletion.
-        job["metadata"]["finalizers"] = ["aegis.terraforming/retain-results"]
+        volume, prep = campaign_job(jobs, name, a.ref, a.tag, task, prepare=True)
+        _, job = campaign_job(jobs, name, a.ref, a.tag, task, prepare=False)
+        apply(volume)
+        preparations.append(prep)
         campaigns.append(job)
         volumes.append(dict(name=task, persistentVolumeClaim=dict(claimName=name)))
         mounts.append(dict(name=task, mountPath=f"/data/{task}"))
@@ -53,9 +58,10 @@ def main():
                 resources=dict(requests=dict(cpu="1", memory="1Gi"), limits=dict(cpu="1", memory="1Gi")),
                 securityContext=dict(allowPrivilegeEscalation=False, readOnlyRootFilesystem=True,
                     capabilities=dict(drop=["ALL"])), volumeMounts=mounts)], volumes=volumes))
-    record = dict(source=a.ref, staged=str(a.staged), stage=stage, jobs=campaigns,
+    record = dict(source=a.ref, staged=str(a.staged), stage=stage, preparations=preparations, jobs=campaigns,
         reason="Managed Pods have no run deadline. The manual retention finalizer prevents deletion by the cluster-injected completed-Job TTL. PVCs retain all inputs and outputs.")
-    destination = Path(__file__).with_name("deployment.json")
+    destination = root / "outputs" / "rebuttal-54586" / a.tag / "deployment.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(record, indent=2)+"\n")
     apply(stage)
     while True:
@@ -87,6 +93,18 @@ def main():
         time.sleep(2)
     if read("get", "pod", pod)["status"]["phase"] != "Succeeded":
         raise RuntimeError("Input staging failed")
+    for prep in preparations:
+        apply(prep)
+    pending = {job["metadata"]["name"] for job in preparations}
+    while pending:
+        for name in sorted(pending):
+            status = read("get", "job", name).get("status", {})
+            if status.get("failed"):
+                raise RuntimeError(f"CPU preparation failed for {name}")
+            if status.get("succeeded"):
+                pending.remove(name)
+        if pending:
+            time.sleep(2)
     for campaign in campaigns:
         apply(campaign)
     record["submitted"] = [j["metadata"]["name"] for j in campaigns]

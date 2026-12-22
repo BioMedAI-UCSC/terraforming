@@ -27,7 +27,7 @@ def runtime_identity(source,inputs):
     return identity
 
 
-def prepared_runtime(source,work,inputs,*,prepare_only):
+def prepared_runtime(source,work,inputs,*,prepare_only,extra_packages=()):
     if prepare_only and os.environ.get('EXPERIMENT_GPU')=='1':
         raise ValueError('Preparation requires a CPU-only job')
     work.mkdir(parents=True,exist_ok=True)
@@ -38,6 +38,7 @@ def prepared_runtime(source,work,inputs,*,prepare_only):
         if not ready.exists() and not prepare_only:
             raise RuntimeError('Prepare this source and input bundle on a CPU-only job first')
         identity=runtime_identity(source,inputs)
+        if extra_packages: identity['extra_packages']=list(extra_packages)
         if ready.exists():
             details=json.loads(ready.read_text())
             if details['identity']!=identity:
@@ -52,7 +53,7 @@ def prepared_runtime(source,work,inputs,*,prepare_only):
             subprocess.run(['uv','venv','--python','3.12',str(work/'venv')],check=True)
             subprocess.run(['uv','pip','install','--python',str(python),'-c',
                 str(source/'apps/mars-calibration/constraints.txt'),
-                str(source/'package')+'[gcm3d]',str(source/'apps/mars-calibration')],check=True)
+                str(source/'package')+'[gcm3d]',str(source/'apps/mars-calibration'),*extra_packages],check=True)
             subprocess.run(['uv','pip','check','--python',str(python)],check=True)
             env=dict(os.environ,JAX_PLATFORMS='cpu');env.pop('PYTHONPATH',None)
             installed=json.loads(subprocess.check_output([str(python),'-c',
@@ -166,6 +167,6 @@ def main(campaign):
                     '--manifest',windows/'windows.json','--output',fit,'--starts',3,'--updates',500,
                     '--max-evaluations',300,'--gtol','1e-6','--ftol','1e-12','--require-gpu',*extra),
                     cwd=source,env=env,check=True)
-                if campaign=='validation': (run/'calibration').symlink_to(fit,target_is_directory=True)
+                if campaign=='validation': fit.rename(run/'calibration')
         finally:
             monitor.terminate();monitor.wait()

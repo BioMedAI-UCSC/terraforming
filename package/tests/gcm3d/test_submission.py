@@ -111,12 +111,16 @@ def test_reference_runner_top_damping_policy_and_restart_identity(monkeypatch,tm
     from src.celestials.planets.mars.reference_constants import AMES_BODY_3D,reference_radiative_forcing
     driver=_script('run_gcm3d_ablation')
     monkeypatch.setattr(driver,'reference_configuration',lambda *args,**kwargs:
-        (AMES_BODY_3D,reference_radiative_forcing(),None,{},{}))
+        (AMES_BODY_3D,reference_radiative_forcing(),None,{'soil_volumetric_heat_capacity':1500.*627.9},{}))
     mola=tmp_path/'mola';mola.touch()
     root=tmp_path/'output/reference';root.mkdir(parents=True)
-    (root/'checkpoint_diagnostics.csv').touch()
+    monkeypatch.setattr(driver,'regrid_to_nodal',lambda coords,**kwargs: np.zeros(coords.horizontal.nodal_shape))
+    monkeypatch.setattr(driver,'_checkpoint_diagnostics',lambda *args,**kwargs: {'step':0})
     class RunnerReached(Exception): pass
+    surfaces=[]
     def capture(**kwargs):
+        assert kwargs['progress_chunk_steps']==1920
+        surfaces.append(np.asarray(kwargs['initial_state'].surface_temperature))
         config=json.loads((root/'config.json').read_text())
         assert config['initial_pressure_scheme']=='released-hydro-eq'
         if enabled:
@@ -131,9 +135,19 @@ def test_reference_runner_top_damping_policy_and_restart_identity(monkeypatch,tm
         raise RunnerReached
     monkeypatch.setattr(driver,'run_maps',capture)
     arguments=['run_gcm3d_ablation.py',str(tmp_path),'--config','reference',
-        '--mola-path',str(mola),'--truncation',truncation,'--sols','.01','--chunk-sols','5','--output-dir',str(root.parent)]
+        '--mola-path',str(mola),'--truncation',truncation,'--sols','.01','--output-dir',str(root.parent)]
     monkeypatch.setattr(sys,'argv',arguments+([flag] if flag else []))
     with pytest.raises(RunnerReached): driver.main()
+    if truncation=='T21' and flag is None:
+        diagnostics=root/'checkpoint_diagnostics.csv'
+        first=diagnostics.read_bytes()
+        monkeypatch.setattr(sys,'argv',arguments+['--resume'])
+        with pytest.raises(RunnerReached): driver.main()
+        assert diagnostics.read_bytes()==first
+        assert np.ptp(surfaces[0])>0.
+        np.testing.assert_array_equal(surfaces[0],surfaces[1])
+        monkeypatch.setattr(sys,'argv',arguments+['--resume','--initial-air-temperature','180'])
+        with pytest.raises(ValueError,match='Restart configuration'): driver.main()
     if truncation in ('T21','T42'):
         (root/'restart.npz').touch()
         changed='--no-native-top-divergence-damping' if enabled else '--native-top-divergence-damping'
@@ -160,6 +174,25 @@ def test_standard_runner_does_not_require_a_native_damping_preset(monkeypatch,tm
     monkeypatch.setattr(driver,'forcing_with_surface_properties',capture)
     monkeypatch.setattr(sys,'argv',['run_gcm3d_ablation.py',str(tmp_path),'--truncation','T85'])
     with pytest.raises(StandardConfigurationReached): driver.main()
+
+
+def test_standard_restart_rejects_replaced_terrain(monkeypatch,tmp_path):
+    import sys
+    driver=_script('run_gcm3d_ablation')
+    surface=tmp_path/'surface';surface.touch()
+    terrain=tmp_path/'terrain';terrain.write_bytes(b'original')
+    monkeypatch.setattr(driver,'forcing_with_surface_properties',lambda forcing,*args:forcing)
+    class InitializationReached(Exception): pass
+    def stop(*args,**kwargs): raise InitializationReached
+    monkeypatch.setattr(driver,'regrid_to_nodal',stop)
+    arguments=['run_gcm3d_ablation.py',str(surface),'--config','drag','--mola-path',str(terrain),
+        '--output-dir',str(tmp_path)]
+    monkeypatch.setattr(sys,'argv',arguments)
+    with pytest.raises(InitializationReached): driver.main()
+    (tmp_path/'drag/restart.npz').touch()
+    terrain.write_bytes(b'changed')
+    monkeypatch.setattr(sys,'argv',arguments+['--resume'])
+    with pytest.raises(ValueError,match='Restart configuration'): driver.main()
 
 
 def test_reference_cold_start_keeps_native_log_weighted_pressure_correction():

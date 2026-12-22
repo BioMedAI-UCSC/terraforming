@@ -2,8 +2,8 @@
 
 Current launches require [CPU preparation and measured parallel controls](../../docs/deployments/reviewer-campaigns.md). The source-pinned jobs described below are historical.
 
-Use the existing `apps/nautalis/jobs.py` runtime. `job.json` records the submitted
-A100 campaign with source pinned to `d9247914c7bb71c8611b00921c9295bf83d48b24`. It uses the staged, hashed current
+Use the existing `apps/nautalis/jobs.py` runtime. The historical A100 campaign
+used source `d9247914c7bb71c8611b00921c9295bf83d48b24`. It uses the staged, hashed current
 inputs on PVC `mars-review-104-20261113-v1` in namespace `razvanlab`.
 
 The job runs three bounded calibration starts with independent seasonal train,

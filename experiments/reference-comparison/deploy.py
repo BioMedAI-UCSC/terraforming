@@ -31,7 +31,7 @@ def comparison_manifests(args):
         options+=['--experiments',*[f'experiments/reference-comparison/{framework}-{resolution}' for resolution in resolutions],
                   '--',*(['--prepare-only'] if prepare else ['--sols','100'])]
         volume,job=manifests(runtime_parser().parse_args(options))['items']
-        job['metadata']['annotations']={'terraforming/source-revision':args.ref}
+        job['metadata']['annotations']['terraforming/source-revision']=args.ref
         pod=job['spec']['template']['spec']
         if prepare:
             pod['nodeSelector']={'kubernetes.io/hostname':args.input_node}

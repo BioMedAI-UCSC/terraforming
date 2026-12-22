@@ -8,7 +8,6 @@ stopped run resumes with ``--resume`` without reinitialising the soil column.
 
 from __future__ import annotations
 
-from src.framework.physics.tracer_transport import tracer_to_nodal
 import argparse
 import csv
 import dataclasses
@@ -50,6 +49,7 @@ from src.celestials.planets.mars.maps import (
 from src.celestials.planets.mars.gcm import co2_forcing, radiative_forcing
 from src.celestials.planets.mars.topography import regrid_to_nodal
 from src.framework.gcm.restart import load_restart, save_restart
+from src.framework.physics.tracer_transport import tracer_to_nodal
 from src.framework.physics.gcm import (
     _true_anomaly,
     dust_optical_depths,
@@ -445,7 +445,7 @@ def main() -> int:
     parser.add_argument("--initial-ls", type=float, default=0.0)
     parser.add_argument("--diurnal", action="store_true", help="resolve local-time forcing instead of daily-mean sunlight")
     parser.add_argument("--sols", type=float, default=668.0)
-    parser.add_argument("--chunk-sols", type=float, default=10.0)
+    parser.add_argument("--chunk-sols", type=float, help="checkpoint interval in sols (reference 5, standard 10)")
     parser.add_argument(
         "--hyperdiffusion-tau-sols",
         type=float,
@@ -546,6 +546,7 @@ def main() -> int:
         parser.error('equilibrium profile must be an existing NetCDF file')
     if not np.isfinite(args.thermal_timescale) or (not thermal and args.thermal_timescale!=-4.):
         parser.error('--thermal-timescale must be finite and requires fixed or height relaxation')
+    if args.chunk_sols is None: args.chunk_sols=5. if reference else 10.
     if args.dt is None: args.dt=231. if reference else 300.
     if args.layers is None: args.layers=56 if reference else 12
     if reference and (args.mola_path is None or not args.mola_path.is_file()):
@@ -553,6 +554,8 @@ def main() -> int:
     if reference and (args.ames_dust_reference is not None or
         (args.co2_lw_scale,args.dust_lw_scale,args.surface_exchange_multiplier)!=(1.,1.,1.)):
         parser.error('reference physics uses its native radiation and surface controls')
+    if args.laptop and reference:
+        parser.error('--laptop uses a grid and timestep incompatible with reference physics')
     if args.laptop:
         args.truncation = "T21"
         args.layers = 12
@@ -592,6 +595,7 @@ def main() -> int:
     grid = coords.horizontal
     body=MARS_BODY_3D;radiation=None;reference_options=None;input_hashes={};alternate_radiation_metadata={}
     divergence_metadata=None
+    mola_hash = hashlib.sha256(args.mola_path.read_bytes()).hexdigest() if args.mola_path else None
     if reference:
         body,base,radiation,reference_options,input_hashes=reference_configuration(
             grid,args.surface_properties,args.dt,moment_water=args.moment_water,
@@ -608,7 +612,7 @@ def main() -> int:
             reference_options['divergence_diffusivity_m2_s']=profile
         if not args.do_mars_surface:
             reference_options.update(moment_water=False,moment_dust=False,dust_background_options=None,moment_cloud_options=None)
-        input_hashes['mola']=hashlib.sha256(args.mola_path.read_bytes()).hexdigest()
+        input_hashes['mola']=mola_hash
         if args.reference_radiation!='spectral':
             radiation,overrides,alternate_radiation_metadata=alternate_reference_radiation(
                 coords,args.reference_radiation,args.equilibrium_profile,args.thermal_timescale,
@@ -723,9 +727,11 @@ def main() -> int:
             if not args.do_mars_surface: config['reference_protocol']='released-no-surface-v3.2'
             elif not args.moment_water:
                 config.update(reference_protocol='released-dust-without-water-v3.2',moment_water=False,moment_dust=True)
-        if restart_path.exists():
+        elif mola_hash:
+            config['mola_sha256'] = mola_hash
+        if restart_path.exists() or diagnostics_path.exists() or config_path.exists():
             if not args.resume:
-                raise ValueError(f"{restart_path} exists; use --resume or a new output directory")
+                raise ValueError(f"{root} contains an existing run; use --resume or a new output directory")
             existing_config = (
                 json.loads(config_path.read_text()) if config_path.exists() else {}
             )
@@ -797,7 +803,7 @@ def main() -> int:
                 )
             return record
 
-        if state is None and not diagnostics_path.exists():
+        if state is None:
             # Establish the exact denominator for all conservation-drift claims.
             # This mirrors run_maps' MOLA-aware resting-state initialization.
             elevation_nodal_m = regrid_to_nodal(coords,mola_path=args.mola_path)
@@ -829,18 +835,10 @@ def main() -> int:
             else:
                 initial_state = initial_column_state(initial_dynamics,coords,body.reference_temperature_k,
                     specs,forcing=forcing)
-            _append_checkpoint_diagnostics(
-                diagnostics_path,
-                diagnostic_record(initial_state),
-            )
-        elif state is not None:
-            # A previous invocation may have saved its restart immediately
-            # before diagnostic serialization was interrupted. Restore that
-            # exact checkpoint row before advancing further.
-            _append_checkpoint_diagnostics(
-                diagnostics_path,
-                diagnostic_record(state),
-            )
+        else:
+            initial_state = state
+        # Rebuild the state even when step zero was already logged before interruption.
+        _append_checkpoint_diagnostics(diagnostics_path, diagnostic_record(initial_state))
 
         def checkpoint(done, _total, checkpoint_state, _coords, _specs):
             absolute_step = completed + done

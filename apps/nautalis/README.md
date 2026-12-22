@@ -32,10 +32,16 @@ entry point fails until you replace it with the experiment implementation.
 ```sh
 python3 apps/nautalis/jobs.py --name climate-study \
   --ref YOUR_BRANCH --experiments experiments/climate-study \
-  --run-id run-1 --gpu --submit -- arg1
+  --run-id run-1 --submit -- arg1
 ```
 
-`--ref` accepts a branch, tag or immutable commit. The pod resolves and archives
+For GPU experiments, prepare the source and dependencies on CPU first.
+Pass the same full 40-character commit to both jobs. Use a distinct compute
+job name with `--gpu --pvc PREPARATION_PVC` and the same run ID. The GPU job
+reads the local checkout from that volume. See the [paired preparation
+example](../../docs/deployments/reviewer-campaigns.md).
+
+For CPU jobs, `--ref` accepts a branch, tag or immutable commit. The pod resolves and archives
 the actual commit before execution. `--repository` can select another Git
 repository. Use `--experiments folder_a folder_b` to run experiments in parallel;
 `--parallel N` limits concurrent experiments to measured memory capacity.

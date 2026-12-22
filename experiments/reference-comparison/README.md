@@ -73,6 +73,9 @@ new name and volume for a corrected revision so previous attempts stay intact.
 Compute jobs recheck input hashes, native sources/executable or installed
 framework source before running. Each resolution writes separate logs, source
 identity, runtime records and outputs. Failed attempts remain available.
+Native runs use a separate working directory for the linked input files.
+When the process exits, the runner moves the tables, fields and restart
+files into the attempt output directory. The downloader rejects links.
 Jobs have no time limits or automatic timed deletion.
 
 Reference outputs now include restartable five-sol step means and three-hour

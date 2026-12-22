@@ -47,7 +47,7 @@ report every test field and window, training endpoints versus validation
 selection, bound hits, and uncertainty. Neither a larger gain nor a successful
 annual climate is assumed in advance.
 
-`frost-capacity-job.json` uses an isolated volume with verified copies of the
+The historical frost capacity job used an isolated volume with verified copies of the
 same frozen common inputs and causal windows. It pins source
 `361bff80d9101009eb8b12a0f29215ce58811135`, including conservative surface mass
 transport and a common frost heat capacity for all surface heat fluxes. It

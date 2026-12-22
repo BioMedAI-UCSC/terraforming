@@ -15,7 +15,11 @@ def manifests(args):
         if not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?',name) or len(name)>63:
             raise ValueError('job, namespace and PVC names must be DNS labels of at most 63 characters')
     pvc=args.pvc or args.name
-    invocation=['--repository',args.repository,'--ref',args.ref,'--run-id',args.run_id]
+    if args.gpu and not re.fullmatch('[0-9a-f]{40}',args.ref):
+        raise ValueError('GPU jobs require a full commit prepared on CPU in the same volume')
+    # Older pinned images always fetch. Use the CPU checkout as their local remote.
+    repository=f'/work/source/{args.ref}' if args.gpu else args.repository
+    invocation=['--repository',repository,'--ref',args.ref,'--run-id',args.run_id]
     if args.gpu: invocation.append('--gpu')
     if args.parallel is not None: invocation+=['--parallel',str(args.parallel)]
     invocation+=['--experiments',*args.experiments]
@@ -40,7 +44,8 @@ def manifests(args):
     return {'apiVersion':'v1','kind':'List','items':[
         {'apiVersion':'v1','kind':'PersistentVolumeClaim','metadata':{'name':pvc,'namespace':args.namespace},
             'spec':{'storageClassName':'rook-ceph-block','accessModes':['ReadWriteOnce'],'resources':{'requests':{'storage':args.storage}}}},
-        {'apiVersion':'batch/v1','kind':'Job','metadata':{'name':args.name,'namespace':args.namespace},
+        {'apiVersion':'batch/v1','kind':'Job','metadata':{'name':args.name,'namespace':args.namespace,
+            'annotations':{'terraforming/source-repository':args.repository}},
             'spec':{'backoffLimit':2,
                 'template':{'metadata':{'labels':{'app':'nautalis-experiments'}},'spec':pod}}}]}
 

@@ -37,6 +37,8 @@ class SelectionTests(unittest.TestCase):
             ('ui/src/App.tsx', set()),
             ('apps/nautalis/jobs.py', {'runtime'}),
             ('experiments/reference-comparison/deploy.py', {'runtime'}),
+            ('experiments/reviewer-multiday-calibration/run.py', {'runtime', 'calibration'}),
+            ('experiments/rebuttal-54586/run.py', {'runtime', 'calibration'}),
             ('cli/models.py', {'cli'}),
             ('package/tests/gcm3d/test_spectral_flux.py', {'radiation'}),
         ]:

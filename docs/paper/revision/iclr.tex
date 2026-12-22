@@ -72,7 +72,7 @@ Santa Cruz, CA 95064, USA \\
 
 \begin{document}
 \maketitle
-\begin{abstract}                                                      
+\begin{abstract}
 General circulation models (GCMs) are the primary tool for simulating planetary atmospheres. They play a vital role in understanding Mars's atmosphere, as forecasting its unique weather is mission-critical for operations such as entry, descent, and landing. Mars poses unusual challenges for these models, as observations are sparse compared to Earth.  In addition, a thin \co{} atmosphere alongside a radiatively active dust cycle creates a volatile atmosphere with large diurnal temperature swings and no true terrestrial analog for validation. Existing Mars GCMs, including the LMD PCM, the NASA Ames Mars GCM, and PlanetWRF, are mature and physically detailed but are implemented in legacy Fortran with finite-difference or finite-volume solvers, and they do not expose gradients for calibration or machine learning. Here we present AEGIS, a modular differentiable Mars climate model that couples Mars's unique atmospheric physics to the Dinosaur dynamical core, with interfaces for neural closures. We showcase stable ten-Mars-year simulations that reproduce the seasonal \co{} cycle while conserving the total \co{} inventory, capture realistic large-scale surface-temperature structure, and produce surface pressure that follows Mars Orbiter Laser Altimeter (MOLA) topography. Gradients through coupled trajectories agree with finite differences and support physical calibration and neural training. We compare with conventional GCMs, highlighting the framework's computational efficiency and differentiability.
 \end{abstract}
 
@@ -109,7 +109,7 @@ AEGIS separates the description of a planetary atmosphere from the numerical mac
 
 The framework supports a hierarchy of atmospheric configurations. Dynamical configurations isolate resolved transport; physically forced configurations add radiation, surface exchange, mixing, and volatile reservoirs; hybrid configurations add a learned tendency or substitute a learned component at a selected physical interface. Complexity is therefore introduced through explicit components: a body definition establishes the mechanical and thermodynamic constants, while its radiation, condensables, and boundary conditions establish the atmospheric regime. The physically developed configuration evaluated here is Mars; extending to another atmosphere involves supplying the relevant process operators as well as its constants \citep{hu2025stablemachinelearningparameterizationsubgrid}.
 
-Dinosaur advances the hydrostatic primitive equations on a sphere \citep{kochkov2024,davenport2026}. The atmospheric state contains spectral vorticity and divergence, temperature relative to a reference profile, log surface pressure, optional transported tracers, and simulation time, on a vertical coordinate $\sigma=p/p_s$ that follows changes in atmospheric mass and the terrain-dependent lower boundary \citep{Richardson2018OnTR}. 
+Dinosaur advances the hydrostatic primitive equations on a sphere \citep{kochkov2024,davenport2026}. The atmospheric state contains spectral vorticity and divergence, temperature relative to a reference profile, log surface pressure, optional transported tracers, and simulation time, on a vertical coordinate $\sigma=p/p_s$ that follows changes in atmospheric mass and the terrain-dependent lower boundary \citep{Richardson2018OnTR}.
 Spectral transform models using sigma coordinates have a long history in Mars atmospheric modeling \citep{wilson1997stationarywaves}. The main experiments use triangular truncation T21, a $64\times32$ longitude--latitude transform grid, and 12 equally spaced sigma layers.
 
 The coupled state augments the atmospheric variables with surface temperature, pressure-equivalent \co{} frost, and a vertical regolith temperature profile attached to their geographic columns. Writing the full state as $\vx$, the coupled equations take the form
@@ -138,7 +138,7 @@ The Mars operators in $\mathcal{P}_{\boldsymbol{\alpha}}$ span \co{} and dust ra
 
 Here, \(p_s\) is the local surface pressure and \(I\) is the
 pressure-equivalent atmospheric mass inventory added by surface
-condensation--sublimation. Thus, 
+condensation--sublimation. Thus,
 Thus, \(dI/dt>0\) denotes net sublimation of
 surface \co{} frost into the atmosphere and increases \(p_s\), whereas
 \(dI/dt<0\) denotes net condensation from the atmosphere onto the surface and decreases \(p_s\). The factor \(1/p_s\) converts this pressure tendency to the tendency of the prognostic variable \(\log p_s\). $I=g m_{\mathrm{ice}}$ is frost mass per unit area in pressure units, and a per-step projection matches the atmosphere-plus-frost inventory to its pre-step value while allowing seasonal exchange. Because \co{} is both a radiative gas and a substantial mobile mass reservoir, carrying its phase change through the prognostic pressure state, alongside surface and subsurface temperatures \citep{kellyseaonalpolar}, makes this coupling part of the simulated system and its derivatives. The radiation, surface, boundary-layer, and \co{}-inventory operators are detailed in Appendix~\ref{app:physics}.
@@ -318,8 +318,8 @@ We experiment with an ablation suite that pairs the full Mars configuration with
 \label{fig:short-physics}
 \end{figure}
 
-% The ranking is corroborated on the year-long runs: at 88\,800\,s the half-step difference is still 0.0042\,K, against 1.169, 1.035, and 0.438\,K for regolith conduction, boundary-layer mixing, and \co{} exchange. 
-% Extended to a full Mars orbital period (59\,356\,800\,s), 
+% The ranking is corroborated on the year-long runs: at 88\,800\,s the half-step difference is still 0.0042\,K, against 1.169, 1.035, and 0.438\,K for regolith conduction, boundary-layer mixing, and \co{} exchange.
+% Extended to a full Mars orbital period (59\,356\,800\,s),
 All thirteen configurations complete with finite states, demonstrating stable long-horizon integration; by that horizon the freely evolving trajectories reach chaotic saturation, so RMS separations converge and process sensitivity is read from the short horizon. These integrations also verify conservation: the full-physics year has a maximum relative \co{} atmosphere--frost inventory drift of $4.28\times10^{-9}$, confirming that the inventory projection holds total \co{} mass to near machine precision over a Mars year while allowing seasonal exchange with the polar frost.
 
 
@@ -396,7 +396,7 @@ Continued local fitting gives the lowest 48-step temperature error in this exper
 
 % Together with the heating experiment, this result demonstrates two supported
 % learning interfaces: additive residual learning and replacement of a physical
-% operator. 
+% operator.
 
 \begin{figure}[!hbt]
 \centering
@@ -426,24 +426,24 @@ operators.
 % AEGIS connects a physically interpretable planetary model to the tools needed for differentiable experimentation. The same model supports forward climate integration, gradients with respect to physical parameters, and neural training through time. The Mars-specific work is concentrated in the operators that matter for its atmosphere: \co{} and dust radiation, surface and regolith energy storage, vertical exchange, and a condensable mass budget. This organization makes it possible to change one component while retaining the rest of the coupled system. The experiments also suggest a productive order for model development. Reference comparisons identify the spatial and seasonal fields to target. Physical calibration tests whether a small set of interpretable controls can reduce errors. Neural residuals or component r eplacements then provide additional hypotheses whose effects can be assessed with the same trajectory objectives and held-out windows.
 
 % \paragraph{Scope and extension toward terraforming.}
-The present demonstrations span coarse-resolution physical simulations, coupled-heating seed, and structured neural component replacement, and they establish the differentiable physical and neural interfaces. The framework already supports the natural next steps: broader observational comparison, repeated neural experiments across seeds, and multi-year equilibration studies, each reusing the same coupled operators and trajectory objectives. The explicit planetary, radiation, and reservoir interfaces provide a route to experiments with changing Martian boundary conditions. Altered surface albedo, imposed heating, or specified changes in volatile inventory could be introduced through these interfaces and evaluated    with spatial climate diagnostics. Differentiable objectives could then connect intervention parameters to quantities such as regional temperature, frost persistence, or atmospheric pressure. For larger changes in atmospheric composition and mass, the body thermodynamics, opacity data, condensable processes, and applicable dynamical assumptions would be extended together. 
+The present demonstrations span coarse-resolution physical simulations, coupled-heating seed, and structured neural component replacement, and they establish the differentiable physical and neural interfaces. The framework already supports the natural next steps: broader observational comparison, repeated neural experiments across seeds, and multi-year equilibration studies, each reusing the same coupled operators and trajectory objectives. The explicit planetary, radiation, and reservoir interfaces provide a route to experiments with changing Martian boundary conditions. Altered surface albedo, imposed heating, or specified changes in volatile inventory could be introduced through these interfaces and evaluated    with spatial climate diagnostics. Differentiable objectives could then connect intervention parameters to quantities such as regional temperature, frost persistence, or atmospheric pressure. For larger changes in atmospheric composition and mass, the body thermodynamics, opacity data, condensable processes, and applicable dynamical assumptions would be extended together.
 
 
-\section{Conclusion}                                                      
-We have presented AEGIS, a differentiable Mars climate model that couples 
- a modular Mars physics suite to the Dinosaur dynamical core and exposes     
- interfaces for learned components. The model represents terrain, radiative  
- forcing, surface and subsurface heat exchange, vertical transport, and the  
- seasonal exchange of \co{} between atmosphere and frost within a single     
- differentiated trajectory. Its gradients agree with finite differences      
- through coupled trajectories, and gradient-based calibration lowers         
- held-out reanalysis temperature error in every test window. Integrations of 
- up to ten Mars years remain stable, reproduce the seasonal \co{} cycle and  
- the terrain-driven surface-pressure structure, and conserve the total \co{} 
- inventory, with a Mars year completing in under 1.5\,h on a single GPU.     
- Neural heating and radiation interfaces make the same framework usable for  
- training and comparing learned components. AEGIS thus provides a common     
- foundation for physical sensitivity studies, gradient-based calibration,    
+\section{Conclusion}
+We have presented AEGIS, a differentiable Mars climate model that couples
+ a modular Mars physics suite to the Dinosaur dynamical core and exposes
+ interfaces for learned components. The model represents terrain, radiative
+ forcing, surface and subsurface heat exchange, vertical transport, and the
+ seasonal exchange of \co{} between atmosphere and frost within a single
+ differentiated trajectory. Its gradients agree with finite differences
+ through coupled trajectories, and gradient-based calibration lowers
+ held-out reanalysis temperature error in every test window. Integrations of
+ up to ten Mars years remain stable, reproduce the seasonal \co{} cycle and
+ the terrain-driven surface-pressure structure, and conserve the total \co{}
+ inventory, with a Mars year completing in under 1.5\,h on a single GPU.
+ Neural heating and radiation interfaces make the same framework usable for
+ training and comparing learned components. AEGIS thus provides a common
+ foundation for physical sensitivity studies, gradient-based calibration,
  and the development of hybrid planetary climate models.
 
 % \section*{Code and data availability}

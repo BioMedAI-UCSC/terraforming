@@ -32,7 +32,8 @@ def source_files(root):
     """Science Python files and the numerical assets packaged with physics."""
     root=Path(root)
     paths={p for folder in ('scripts','package/src','apps/mars-calibration')
-        for p in (root/folder).rglob('*.py')}
+        for p in (root/folder).rglob('*.py')
+        if not p.is_relative_to(root/'apps/mars-calibration/build')}
     physics=root/'package/src/framework/physics'
     paths.update(physics.glob('*.npz'))
     paths.update((physics/'licenses').glob('*.txt'))

@@ -50,5 +50,8 @@ unprojected result is evidence of failure, not a reason to change the protocol.
 - Coupled radiation retains the example's four-layer configuration; it is not
   a T21/L12 seasonal climate validation.
 
-The launch record is `deployment.json`. Check pod logs plus each task's saved
+The deployer runs six CPU preparation jobs in parallel on the staged volumes.
+It waits for every job to succeed before submitting GPU jobs with the same
+commit, run ID and volumes. The launch record is saved outside Git under
+`outputs/rebuttal-54586/<tag>/deployment.json`. Check pod logs plus each task's saved
 log/status. Job completion is separate from scientific acceptance.

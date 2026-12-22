@@ -75,6 +75,16 @@ class RuntimeTests(unittest.TestCase):
             saved=json.loads(next((root/'work/outputs/sample').glob('*/test/source.json')).read_text())
             self.assertEqual(saved['revision'],expected)
             self.assertEqual(saved['requested_ref'],'experiment-branch')
+            runner=module('run')
+            cached=root/'work/source'/expected
+            with patch.object(runner,'command',wraps=runner.command) as calls:
+                with self.assertRaisesRegex(ValueError,'CPU'):
+                    runner.checkout(root/'work',str(source),'0'*40,gpu=True)
+                self.assertEqual(runner.checkout(root/'work',str(source),expected,gpu=True),(cached,expected))
+                self.assertFalse(any('fetch' in c.args[0] for c in calls.call_args_list))
+            (cached/'sample/run.py').write_text('changed')
+            with self.assertRaisesRegex(RuntimeError,'modified'):
+                runner.checkout(root/'work',str(source),expected)
 
     def test_long_unicode_output_is_preserved_across_read_chunks(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -108,6 +118,9 @@ class RuntimeTests(unittest.TestCase):
     def test_jobs_are_protocol_independent_and_preserve_gpu_security_contract(self):
         options=['--name','custom','--ref','another-branch','--experiments','custom_folder','--run-id','v1']
         cpu=jobs.manifests(jobs.parser().parse_args(options))
+        with self.assertRaisesRegex(ValueError,'commit'):
+            jobs.manifests(jobs.parser().parse_args(options+['--gpu']))
+        options[3]='a'*40
         gpu=jobs.manifests(jobs.parser().parse_args(options+['--gpu','--','task','--seed','7']))
         for body in (cpu,gpu):
             self.assertNotIn('activeDeadlineSeconds',body['items'][1]['spec'])
@@ -119,6 +132,8 @@ class RuntimeTests(unittest.TestCase):
             self.assertIn('custom_folder',pod['containers'][0]['args'])
             self.assertEqual(body['items'][0]['spec']['accessModes'],['ReadWriteOnce'])
         container=gpu['items'][1]['spec']['template']['spec']['containers'][0]
+        self.assertIn('/work/source/'+'a'*40,container['args'])
+        self.assertEqual(gpu['items'][1]['metadata']['annotations']['terraforming/source-repository'],jobs.REPOSITORY)
         self.assertEqual(container['args'][-4:],['--','task','--seed','7'])
         self.assertEqual(container['resources']['requests']['nvidia.com/a100'],'1')
         self.assertNotIn('nvidia.com/a100',cpu['items'][1]['spec']['template']['spec']['containers'][0]['resources']['requests'])
@@ -256,14 +271,21 @@ class RuntimeTests(unittest.TestCase):
         path=HERE.parents[1]/'experiments/rebuttal-54586/deploy.py'
         spec=importlib.util.spec_from_file_location('rebuttal_deploy',path)
         with patch.object(subprocess,'run') as run,patch.object(subprocess,'check_output') as read:
-            spec.loader.exec_module(importlib.util.module_from_spec(spec))
+            deploy=importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(deploy)
         run.assert_not_called();read.assert_not_called()
+        for prepare in (True,False):
+            volume,job=deploy.campaign_job(jobs,'example','a'*40,'run','heating',prepare=prepare)
+            pod=job['spec']['template']['spec']
+            self.assertEqual(volume['metadata']['name'],'example')
+            self.assertEqual(pod['volumes'][0]['persistentVolumeClaim']['claimName'],'example')
+            container=pod['containers'][0]
+            self.assertEqual('--prepare-only' in container['args'],prepare)
+            self.assertEqual('nvidia.com/a100' in container['resources']['requests'],not prepare)
 
     def test_checked_in_nautilus_manifests_have_no_deadline(self):
         root=HERE.parents[1]
-        for name in ('apps/mars-calibration/job.yaml','apps/mars-calibration/data-pod.yaml',
-                     'experiments/reviewer-validation/job.json',
-                     'experiments/reviewer-multiday-calibration/job.json'):
+        for name in ('apps/mars-calibration/job.yaml','apps/mars-calibration/data-pod.yaml'):
             self.assertNotIn('activeDeadlineSeconds',(root/name).read_text())
 
 

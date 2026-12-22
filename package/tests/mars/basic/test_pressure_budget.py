@@ -69,7 +69,9 @@ class TestInjectionMassBudget:
         A = 4.0 * math.pi * _val(mars.intrinsic_params.radius) ** 2
         kg = 1.0e14
         P_before = _val(mars.atmosphere.surface_pressure)
+        initial_mass = _val(mars.atmosphere.atmospheric_mass)
         mars.inject({"CF4": kg})
+        assert _val(mars.atmosphere.atmospheric_mass) == pytest.approx(initial_mass + kg, rel=1e-12)
         assert _val(mars.atmosphere.surface_pressure) - P_before == pytest.approx(
             kg * g / A, rel=1e-9
         )
@@ -79,7 +81,11 @@ class TestInjectionMassBudget:
         mars.inject({"CF4": 1e14})
         P_before = _val(mars.atmosphere.surface_pressure)
         pp_before = _val(mars.atmosphere.composition["CF4"])
+        mass_before = _val(mars.atmosphere.atmospheric_mass)
         mars.decay_ghg(dt_years=10.0)
+        assert _val(mars.atmosphere.atmospheric_mass) == pytest.approx(
+            mass_before - 1e14 * (1.0 - math.exp(-10.0 / 50_000.0)), rel=1e-12
+        )
         pp_lost = pp_before - _val(mars.atmosphere.composition["CF4"])
         assert pp_lost > 0.0
         assert P_before - _val(mars.atmosphere.surface_pressure) == pytest.approx(
@@ -104,6 +110,9 @@ class TestCompositionTracksEvolvingPressure:
         co2_0 = _val(mars.atmosphere.composition["CO2"])
         TimeController(mars, dt=3600.0, accuracy=Accuracy.FAST).run(duration=5 * _SOL)
         dP = _val(mars.atmosphere.surface_pressure) - 610.0
+        area = 4.0 * math.pi * _val(mars.intrinsic_params.radius) ** 2
+        expected = (610.0 + dP) * area / _val(mars.intrinsic_params.gravity)
+        assert _val(mars.atmosphere.atmospheric_mass) == pytest.approx(expected, rel=1e-12)
         assert abs(dP) > 1.0  # the caps actually moved pressure
         assert _val(mars.atmosphere.composition["CO2"]) - co2_0 == pytest.approx(
             dP, abs=1e-6

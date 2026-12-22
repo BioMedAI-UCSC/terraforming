@@ -95,6 +95,7 @@ class ComparisonTests(unittest.TestCase):
             self.assertTrue(container['volumeMounts'][-1]['readOnly'])
             self.assertEqual(container['args'][container['args'].index('--parallel')+1],'2')
             self.assertEqual(container['args'][-1],'--prepare-only')
+            self.assertIn('terraforming/source-repository',job['metadata']['annotations'])
         args.phase='run';running=deploy.comparison_manifests(args)
         self.assertEqual(len(running['items']),2)
         cpu,gpu=[job['spec']['template']['spec'] for job in running['items']]
@@ -180,7 +181,15 @@ cat > input.nml.unexpanded <<\\EOF
 ''')
             for resolution,ranks,cells,layout,split in (('C24',6,25,'1,1',3),('C48',12,49,'1,2',6)):
                 output=root/resolution;output.mkdir()
-                self.assertEqual(comparison.native_inputs(nasa,output,resolution,100),ranks)
+                from apps.nautalis.download import hash_tree
+                def simulate(command,cwd,env):
+                    self.assertEqual(command[-2:], [str(ranks),'native'])
+                    self.assertEqual((cwd/'INPUT/mars_topo.nc').resolve(),(nasa/'data/mars_topo_mola16.nc').resolve())
+                    self.assertEqual((cwd/'INPUT/dust_cycle.nc').resolve(),(nasa/'data/DustScenario_MY30.nc').resolve())
+                    (cwd/'RESTART/state.nc').write_bytes(b'state')
+                with patch.object(comparison,'execute',simulate):
+                    comparison.run_native(nasa,root,output,resolution,100,'native',{})
+                self.assertIn('RESTART/state.nc',hash_tree(output))
                 text=(output/'input.nml').read_text()
                 self.assertIn(f'npx={cells}',text);self.assertIn(f'layout={layout}',text)
                 self.assertIn(f'k_split={split}',text);self.assertIn('npz=56',text)
@@ -188,8 +197,6 @@ cat > input.nml.unexpanded <<\\EOF
                 self.assertIn('do_co2_condensation_cycle=T',text)
                 self.assertIn(' /\n\n &test_case_nml',text)
                 self.assertNotIn('$',text)
-                self.assertEqual((output/'INPUT/mars_topo.nc').resolve(),(nasa/'data/mars_topo_mola16.nc').resolve())
-                self.assertEqual((output/'INPUT/dust_cycle.nc').resolve(),(nasa/'data/DustScenario_MY30.nc').resolve())
             with self.assertRaisesRegex(ValueError,'C24 or C48'):
                 comparison.native_inputs(nasa,root/'unsupported','C36',100)
 

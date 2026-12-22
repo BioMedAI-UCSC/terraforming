@@ -24,6 +24,32 @@ def test_dust_only_settling_closes_each_population_without_water_slots(modes,dt)
     assert result.diagnostics['water_budget_residual']==0.
 
 
+def test_elevated_dust_matches_two_layer_stokes_settling():
+    # Equal geometric depths, no mixing, and a Courant number above one give
+    # two successive implicit transfers at the same Stokes-Cunningham speed.
+    half=jnp.array([150.,300.,600.])
+    full=.5*(half[1:]+half[:-1])
+    temperature=200.
+    density=450./(189.02*temperature)
+    depth=300./(3.72*density)
+    radius=1.e-5  # native upper limit for the mass moment
+    viscosity=1.59e-6*temperature**1.5/(temperature+244.4)
+    thermal=np.sqrt(3.*1.38064852e-23/1.66054e-27/44.*temperature)
+    kn=2.*viscosity/(density*thermal*radius)
+    slip=1.+kn*(1.246+.42*np.exp(-.87/kn))
+    speed=2.*2500.*np.exp(-.63676**2)*3.72*radius**2*slip/(9.*viscosity)
+    dt=2.*depth/speed
+    initial=jnp.array([[1.e-5,1.e3],[0.,0.]])
+    result=dust_sedimentation_step(initial,half,full,jnp.full(2,temperature),temperature,jnp.zeros(1),dt)
+    mass=jnp.diff(half)/3.72
+    aloft,lower=mass*result.tracers[:,0]
+    deposited=result.surface_deposit[0]
+    # At Courant number 2 each cell retains 1/3 and passes on 2/3.
+    total=mass[0]*initial[0,0]
+    np.testing.assert_allclose([aloft,lower,deposited],total*np.array([1./3.,2./9.,4./9.]),rtol=2.e-14)
+    np.testing.assert_allclose(aloft+lower+deposited,total,rtol=1.e-15)
+
+
 def test_dust_only_settling_lifting_mask_and_reverse_derivative():
     half=jnp.array([0.,50.,200.,400.,610.]);full=.5*(half[1:]+half[:-1]);q=jnp.full((4,2),1e-5).at[:,1].set(1e8)
     def settle(amplitude,mask=None):

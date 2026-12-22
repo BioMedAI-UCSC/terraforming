@@ -45,12 +45,12 @@ archives the resolved source.
 | Argument | Required/default | Meaning |
 | --- | --- | --- |
 | `--name` | Required | Kubernetes Job name; also the default PVC name. |
-| `--ref` | Required | Branch, tag or commit containing the experiment folder. |
+| `--ref` | Required | Branch, tag or commit for CPU jobs. GPU jobs require the full commit prepared on CPU on the same PVC. |
 | `--experiments` | Required | One or more folders relative to the fetched source root. |
 | `--run-id` | Required | Caller-selected identity using letters, digits, dashes and underscores. |
 | Arguments after `--` | Optional | Forwarded unchanged to each selected entry point. |
 | `--repository` | This project's GitHub repository | Git repository to fetch. |
-| `--gpu` | Off | Request one GPU and set `EXPERIMENT_GPU=1`. |
+| `--gpu` | Off | Request one GPU and set `EXPERIMENT_GPU=1`. Use `--pvc` to reuse the CPU preparation volume. |
 | `--cpu`, `--memory` | `8`, `64Gi` | CPU and memory requests/limits. |
 | `--storage` | `500Gi` | Persistent volume capacity. |
 | `--pvc` | Job name | Existing/shared claim name. |

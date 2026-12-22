@@ -81,6 +81,9 @@ def test_cpu_prepares_once_and_gpu_rejects_changed_table_or_input(tmp_path,monke
     monkeypatch.setenv('EXPERIMENT_GPU','0')
     m.prepared_runtime(source,work,[inputs],prepare_only=True)
     assert len(commands)==3
+    generated=source/'apps/mars-calibration/build/lib/mars_calibration/launch.py'
+    generated.parent.mkdir(parents=True)
+    generated.write_text('pass')
     monkeypatch.setenv('EXPERIMENT_GPU','1')
     m.prepared_runtime(source,work,[inputs],prepare_only=False)
     assert len(commands)==3
@@ -117,3 +120,14 @@ def test_campaign_failure_blocks_analysis_and_calibration(tmp_path,monkeypatch,f
     monkeypatch.setattr(m.subprocess,'run',lambda *a,**k:pytest.fail('dependent command ran after failure'))
     with pytest.raises(RuntimeError,match='control failed'):
         runpy.run_path(str(SCRIPT.parents[1]/'experiments'/folder/'run.py'),run_name='__main__')
+    if folder=='reviewer-validation':
+        monkeypatch.setattr(m,'run_controls',lambda *a:None)
+        def complete(command,**kwargs):
+            if 'calibration' in command:
+                output=Path(command[command.index('--output')+1])
+                output.mkdir()
+                (output/'complete.json').write_text('{}')
+        monkeypatch.setattr(m.subprocess,'run',complete)
+        m.main('validation')
+        assert (tmp_path/'calibration/complete.json').exists()
+        assert not (tmp_path/'calibration').is_symlink()

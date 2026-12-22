@@ -5,17 +5,17 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from reviewer_runtime import prepared_runtime
 
 p = argparse.ArgumentParser()
 p.add_argument("task", choices=("projected", "unprojected", "spatial", "radiation", "heating", "stability"))
+p.add_argument("--prepare-only", action="store_true")
 a = p.parse_args()
 source, work, run = [Path(os.environ[key]) for key in
     ("EXPERIMENT_SOURCE_DIR", "EXPERIMENT_WORK_DIR", "EXPERIMENT_RUN_DIR")]
-python = work / "venv/bin/python"
-if not python.exists():
-    subprocess.run(["uv", "venv", "--python", "3.12", str(work / "venv")], check=True)
-subprocess.run(["uv", "pip", "install", "--python", str(python), "-e", str(source / "package"),
-    "-e", str(source / "apps/mars-calibration"), "cma==4.4.0"], check=True)
 env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(source / "package"), str(source / "apps/mars-calibration")]),
     JAX_PLATFORMS="cuda", JAX_ENABLE_X64="true", XLA_FLAGS="", XLA_PYTHON_CLIENT_PREALLOCATE="false",
     MPLCONFIGDIR=str(work / "matplotlib"), MPLBACKEND="Agg")
@@ -24,6 +24,13 @@ manifest = json.loads(Path("/work/staged-sha256.json").read_text())
 for path, digest in manifest.items():
     if hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest:
         raise ValueError(f"Staged input hash mismatch: {path}")
+python, runtime = prepared_runtime(source, work, [inputs, references, Path("/work/reviewer-windows")],
+    prepare_only=a.prepare_only, extra_packages=("cma==4.4.0",))
+(Path(os.environ["EXPERIMENT_OUTPUT_DIR"]) / "runtime.json").write_text(json.dumps(runtime, indent=2))
+if a.prepare_only:
+    sys.exit(0)
+if os.environ.get("EXPERIMENT_GPU") != "1":
+    p.error("Run the prepared campaign on a GPU job")
 failures = []
 
 def execute(name, script, arguments):
@@ -69,7 +76,7 @@ elif a.task == "heating":
             "--inputs", str(inputs), "--manifest", "/work/reviewer-windows/windows.json",
             "--seed", str(seed), "--updates", "50", "--require-gpu"])
 else:
-    studies = run / "studies"
+    studies = work / "studies"
     studies.mkdir(exist_ok=True)
     for dt in (450, 300, 150):
         output = execute(f"timestep-{dt}", "scripts/run_reviewer_stability.py", ["timestep", "--inputs", str(inputs),

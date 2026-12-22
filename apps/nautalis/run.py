@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -25,19 +26,25 @@ def git(source,*args):
     return command(['git','-C',source,*args],capture_output=True,text=True).stdout.strip()
 
 
-def checkout(work,repository,ref):
+def checkout(work,repository,ref,*,gpu=False):
     if not ref or ref.startswith('-'):
         raise ValueError('a branch, tag or commit is required')
-    with tempfile.TemporaryDirectory(dir=work) as temporary:
-        source=Path(temporary)/'checkout'
-        command(['git','init',source],stdout=subprocess.DEVNULL)
-        command(['git','-C',source,'fetch','--depth=1',repository,ref])
-        command(['git','-C',source,'checkout','--detach','FETCH_HEAD'])
-        revision=git(source,'rev-parse','HEAD')
-        target=work/'source'/revision
-        target.parent.mkdir(exist_ok=True)
-        if not target.exists():
-            source.rename(target)
+    if re.fullmatch('[0-9a-f]{40}',ref) and (work/'source'/ref).is_dir():
+        revision=ref
+        target=work/'source'/ref
+    elif gpu:
+        raise ValueError('GPU jobs require an exact commit prepared on CPU in the same volume')
+    else:
+        with tempfile.TemporaryDirectory(dir=work) as temporary:
+            source=Path(temporary)/'checkout'
+            command(['git','init',source],stdout=subprocess.DEVNULL)
+            command(['git','-C',source,'fetch','--depth=1',repository,ref])
+            command(['git','-C',source,'checkout','--detach','FETCH_HEAD'])
+            revision=git(source,'rev-parse','HEAD')
+            target=work/'source'/revision
+            target.parent.mkdir(exist_ok=True)
+            if not target.exists():
+                source.rename(target)
     if git(target,'rev-parse','HEAD')!=revision or git(target,'status','--porcelain'):
         raise RuntimeError('cached checkout was modified; use a fresh work directory')
     return target,revision
@@ -153,7 +160,7 @@ def main():
                 archive(source,snapshot)
                 revision=hashlib.sha256(snapshot.read_bytes()).hexdigest()
         else:
-            source,revision=checkout(work,args.repository,args.ref)
+            source,revision=checkout(work,args.repository,args.ref,gpu=args.gpu)
         arguments=args.arguments[1:] if args.arguments[:1]==['--'] else args.arguments
         resolved=[(source/folder).resolve() for folder in args.experiments]
         if len(set(resolved))!=len(resolved): parser.error('experiment folders must be distinct')

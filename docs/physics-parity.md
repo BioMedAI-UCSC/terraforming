@@ -28,7 +28,7 @@ also passed all four native shards.
 The validators also verify the pinned native bodies and compiled adapters.
 Full-model transport, restart and climate checks have separate evidence.
 
-The PR #123 five-sol check passes finite-state and material-budget checks, but
+The early undamped PR #123 five-sol check passed finite-state and material-budget checks, but
 upper-atmosphere climate agreement remains open. T21/L56 at 231 seconds gives a
 five-sol mean top zonal-wind RMS of 12.49 m/s and mean top temperature of 156.01 K.
 The native C24/C48 first five-sol means give 3.96/4.36 m/s and 168.96/169.24 K.
@@ -41,7 +41,7 @@ relative CO2, water and dust inventory changes are below 8e-13. This checks the
 local transport fix without claiming the climates agree.
 The five-sol result is from the local CPU. The Nautilus T21/T42 two-step runs
 and exact restart check pass. These results exclude the longer Nautilus GPU matrix.
-The [review validation record](../validation/pr123-review.json) stores source,
+The [historical review record](https://github.com/BioMedAI-UCSC/terraforming/blob/f782e48279634a55d09ff62766084e5be929e648/validation/pr123-review.json) stores source,
 input and output hashes, native statistics and the verified Nautilus results.
 
 ## Verified ports
@@ -595,7 +595,13 @@ env PYTHONPATH=package:. python scripts/run_gcm3d_ablation.py /path/to/AmesGCM/d
   --cooldown-seconds 0 --output-dir outputs/reference-climate
 ```
 
-Use `--resume` with the same source and inputs. The runner rejects changed
+Reference checkpoints default to five sols. Shorter intervals must divide
+the five-sol window. The standard ten-sol interval and the `--laptop` preset
+apply only to standard runs.
+
+Use `--resume` with the same source and inputs. If the first diagnostics row
+exists before the first checkpoint, the runner reconstructs the configured
+initial state and retains one row for step zero. The runner rejects changed
 physics or input hashes. Each checkpoint stores the full restart, a NetCDF with
 all atmospheric levels and physical coordinates, and CO2/water/dust inventories.
 The source archive captures the imported package, including installed wheels,

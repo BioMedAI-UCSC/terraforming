@@ -18,7 +18,7 @@ establish stable climate. Do not infer observed accuracy or equilibrium from
 successful integration. The separate five-sol forecast campaign measures
 held-out predictive error with these same corrected physics.
 
-`frost-capacity-job.json` pins source
+The historical frost capacity job used source
 `361bff80d9101009eb8b12a0f29215ce58811135`, including the common surface/frost
 heat-capacity correction. The earlier `1f8fc20e` campaign is an intermediate
 control with surface mass transport but inconsistent radiative frost capacity.

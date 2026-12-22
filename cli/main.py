@@ -25,6 +25,7 @@ Examples
 
 from __future__ import annotations
 
+import math
 import sys
 
 import click
@@ -37,6 +38,17 @@ from cli.models import Accuracy, ExpType, RunFlags, SimConfig
 from src.interventions.compounds import list_compounds as _list_compounds
 
 VERSION = "0.1.0"
+
+
+def _parse_injection(item: str) -> tuple[str, float]:
+    compound, value = item.split(":", 1)
+    compound = compound.strip().upper()
+    if compound not in _list_compounds():
+        raise ValueError(f"unknown compound {compound!r}")
+    mass = float(value)
+    if not math.isfinite(mass) or mass < 0:
+        raise ValueError("mass must be finite and nonnegative")
+    return compound, mass
 
 
 # ── Space-themed palette helpers ───────────────────────────────────────────────
@@ -450,14 +462,8 @@ def _wizard_mars(
                 if not item:
                     break
                 try:
-                    compound, kg_str = item.split(":", 1)
-                    compound = compound.strip().upper()
-                    if compound not in available_compounds:
-                        raise ValueError(
-                            f"unknown compound {compound!r}; available: "
-                            + ", ".join(available_compounds)
-                        )
-                    injection[compound] = float(kg_str.strip())
+                    compound, mass = _parse_injection(item)
+                    injection[compound] = mass
                 except ValueError as exc:
                     click.echo(_c(f"  ✖  Invalid injection '{item}': {exc}", "bright_red"))
                     continue
@@ -679,10 +685,10 @@ def mars_run(
         inject = {}
         for item in inject_list:
             try:
-                compound, kg_str = item.split(":", 1)
-                inject[compound.strip()] = float(kg_str.strip())
-            except ValueError:
-                click.echo(_c(f"\n  ✖  Bad --inject value '{item}'. "
+                compound, mass = _parse_injection(item)
+                inject[compound] = mass
+            except ValueError as exc:
+                click.echo(_c(f"\n  ✖  Bad --inject value '{item}' ({exc}). "
                               "Expected COMPOUND:KG_PER_YEAR (e.g. CF4:1e9)", "bright_red"))
                 sys.exit(1)
 

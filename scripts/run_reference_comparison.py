@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 PINS={
@@ -160,6 +161,22 @@ def native_inputs(nasa,output,resolution,sols):
     return 6 if cells==24 else 12
 
 
+def run_native(nasa,work,output,resolution,sols,executable,env):
+    # Keep input links outside the downloadable tree, including during a run.
+    scratch=Path(tempfile.mkdtemp(prefix='native-',dir=work))
+    ranks=native_inputs(nasa,scratch,resolution,sols)
+    invocation=['mpirun','--host',f'localhost:{ranks}','--bind-to','none',
+        '--mca','btl_vader_single_copy_mechanism','none','-np',str(ranks),executable]
+    started=time.perf_counter()
+    try:
+        execute(invocation,cwd=scratch,env=env)
+        return time.perf_counter()-started
+    finally:
+        for path in scratch.iterdir():
+            if path.name!='INPUT':
+                path.rename(output/path.name)
+
+
 def validate_prepared(cache,details,framework,revision):
     if details['revision']!=revision or details['framework']!=framework or details['inputs_sha256']!=INPUTS:
         raise ValueError('prepared runtime identity differs from the requested comparison')
@@ -213,9 +230,8 @@ def main(framework,resolution):
         nasa=cache/'src/AmesGCM'
         for name in INPUTS:
             if digest(nasa/'data'/name)!=INPUTS[name]: raise ValueError(f'{name}: native release input differs')
-        ranks=native_inputs(nasa,output,resolution,args.sols)
-        invocation=['mpirun','--host',f'localhost:{ranks}','--bind-to','none',
-            '--mca','btl_vader_single_copy_mechanism','none','-np',str(ranks),details['executable']]
+        elapsed=run_native(nasa,Path(os.environ['EXPERIMENT_WORK_DIR']),output,
+            resolution,args.sols,details['executable'],env)
     else:
         if os.environ.get('EXPERIMENT_GPU')!='1': raise RuntimeError('Dinosaur climate comparison requires a GPU job')
         env.update(JAX_PLATFORMS='cuda',XLA_PYTHON_CLIENT_MEM_FRACTION='.45')
@@ -224,7 +240,9 @@ def main(framework,resolution):
             '--config','reference','--mola-path',cache/'inputs/mars_topo_mola16.nc',
             '--truncation',resolution,'--layers','56','--dt','231','--sols',str(args.sols),
             '--chunk-sols','5','--cooldown-seconds','0','--output-dir',output/'climate']
-    started=time.perf_counter();execute(invocation,cwd=output if framework=='native' else source,env=env)
+        started=time.perf_counter()
+        execute(invocation,cwd=source,env=env)
+        elapsed=time.perf_counter()-started
     (output/'completed.json').write_text(json.dumps(dict(framework=framework,resolution=resolution,
-        sols=args.sols,dt_seconds=231,timing_scope='concurrent experiment throughput; not an isolated speed measurement',wall_seconds=time.perf_counter()-started,
+        sols=args.sols,dt_seconds=231,timing_scope='concurrent experiment throughput; not an isolated speed measurement',wall_seconds=elapsed,
         limits='Same released physical setup and input hashes; FV3 hybrid/cubed-sphere and Dinosaur sigma/spectral discretizations differ.'),indent=2)+'\n')

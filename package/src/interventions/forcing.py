@@ -134,20 +134,22 @@ def delta_F_from_composition(
     composition : dict[str, torch.Tensor]
         Species → column weight (Pa), as stored in ``mars.atmosphere.composition``.
     total_pressure : torch.Tensor
-        Total atmospheric surface pressure (Pa).
+        Total atmospheric surface pressure (Pa), including every species in the column.
     """
     from src.interventions.compounds import COMPOUNDS, get_compound
     device = total_pressure.device
     dF = torch.zeros((), dtype=TF_DTYPE, device=device)
-    if not any(name in COMPOUNDS for name in composition):
-        return dF
     molecular_weights = dict(_BACKGROUND_MW)
     molecular_weights.update({name: value.molecular_weight_g_mol for name, value in COMPOUNDS.items()})
     unknown = set(composition) - molecular_weights.keys()
     if unknown:
         raise ValueError(f"molecular weights unavailable for composition species: {sorted(unknown)}")
-    ppb = _molar_ppb({name: torch.as_tensor(value, dtype=TF_DTYPE, device=device)
-                      for name, value in composition.items()}, molecular_weights)
+    weights = {name: torch.as_tensor(value, dtype=TF_DTYPE, device=device)
+               for name, value in composition.items()}
+    if not weights or not torch.allclose(sum(weights.values()), total_pressure.to(TF_DTYPE),
+                                         rtol=1e-7, atol=0.):
+        raise ValueError("species column weights must sum to total pressure")
+    ppb = _molar_ppb(weights, molecular_weights)
     for name in composition:
         if name in COMPOUNDS:
             eta = get_compound(name).rf_efficiency_W_m2_ppb

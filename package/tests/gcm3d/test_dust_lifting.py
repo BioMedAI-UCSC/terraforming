@@ -4,6 +4,10 @@ import pytest
 pytest.importorskip('dinosaur')
 from src.framework.gcm._dinosaur import jax,jnp
 from src.framework.physics.dust_lifting import stress_flux,devil_flux,interactive_step
+from src.framework.physics.particle_optics import dust_optics
+from src.framework.physics.particle_sedimentation import dust_sedimentation_step
+from src.framework.physics.radiation_grid import radiation_grid
+from src.framework.physics.radiative_transfer import column_fluxes
 
 jax.config.update('jax_enable_x64',True)
 
@@ -43,6 +47,39 @@ def test_stress_reverse_derivative_matches_centered_difference(scheme):
     auto=jax.jit(jax.grad(objective))(.05);eps=1e-7
     fd=(objective(.05+eps)-objective(.05-eps))/(2.*eps)
     np.testing.assert_allclose(auto,fd,rtol=1e-8,atol=1e-14)
+
+
+def test_wind_lift_increases_opacity_and_absorbed_sunlight_then_settles():
+    half=jnp.array([0.,50.,200.,400.,610.])
+    full=.5*(half[1:]+half[:-1])
+    air=jnp.full(4,210.)
+    grid=radiation_grid(half,full,air,240.)
+    sunlight=jnp.array([12.7,24.2,54.6,145.9,354.9,657.5,106.3])/1.524**2
+    gas=jnp.diff(half)/3.72
+
+    def lift(stress):
+        clear=jnp.zeros(4)
+        return interactive_step(clear,clear,air,half,full,240.,stress,0.,1,200.,0.,0.,0.,0.,30.,300.,
+            convective_lift=False,limited_reservoir=True)
+
+    def heating(dust):
+        optics=dust_optics(dust.mass_ratio[:,None],dust.number_ratio[:,None],grid.pressure)
+        flux=column_fluxes(air,240.,half,full,.75,sunlight,.25,.95,3.72,particle_optics=optics[:2])
+        net=flux.shortwave_down_w_m2-flux.shortwave_up_w_m2
+        return jnp.sum(optics.visible[0]),net[0]-net[-1],jnp.sum(flux.atmospheric_convergence_w_m2)
+
+    calm=lift(0.)
+    windy=lift(.08)
+    clear_depth,clear_solar,clear_heat=heating(calm)
+    depth,solar,heat=heating(windy)
+    assert depth>clear_depth and solar>clear_solar and heat>clear_heat
+    lifted=gas@windy.mass_ratio
+    np.testing.assert_allclose(lifted+windy.surface_dust_kg_m2,30.,atol=1.e-14,rtol=0.)
+    pairs=jnp.stack([windy.mass_ratio,windy.number_ratio],axis=1)
+    settled=dust_sedimentation_step(pairs,half,full,air,240.,jnp.zeros(3),30000.)
+    remaining=gas@settled.tracers[:,0]
+    assert 0.<=remaining<lifted
+    np.testing.assert_allclose(remaining+settled.surface_deposit[0],lifted,rtol=1.e-14)
 
 
 def test_collapsed_pbl_devils_have_finite_limits_and_gradients():

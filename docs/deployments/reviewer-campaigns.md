@@ -38,5 +38,4 @@ there is no computation timeout or job deadline.
 
 Retries reuse a validated runtime and saved control checkpoints. Changed source,
 physics tables, dependencies, inputs or installed package bytes require a new
-run ID. Previous evidence is preserved. Old source-pinned `job.json` files are
-historical records, not launch instructions for this updated protocol.
+run ID. Previous evidence is preserved. Keep launch records in external artifact storage.
