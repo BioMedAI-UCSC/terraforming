@@ -50,8 +50,8 @@ random parameter direction at its actual training horizon.
 
 ## 3. Prepare aligned real-reference windows
 
-For a five-sol test, use `scripts/prepare_multiday_windows.py` and
-[`experiments/reviewer-multiday-calibration`](../experiments/reviewer-multiday-calibration/README.md).
+For a five-sol test, use `scripts/prepare_multiday_windows.py` and the
+[`multiday` campaign](deployments/reviewer-campaigns.md).
 That protocol reserves whole years for validation and testing and averages
 twelve model samples for each daily-mean target. Target NPZ files store daily
 centre times in `seconds` and the integration sample times in `sample_seconds`.

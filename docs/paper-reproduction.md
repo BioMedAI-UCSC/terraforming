@@ -223,10 +223,9 @@ env PYTHONPATH=package .venv/bin/python scripts/validate_surface_mass_transport.
 
 Use `scripts/analyse_polar_control.py` on the extracted paired winter archive
 to verify input/source identities, initial arrays, final coordinates, and
-geographic frost-deficit maps. `experiments/reviewer-surface-mass-transport/`
-and `experiments/reviewer-multiday-calibration/` register the corrected annual
-and causal five-sol campaigns. Their checked-in Job manifests pin source
-`361bff80d9101009eb8b12a0f29215ce58811135` and use isolated persistent volumes.
+geographic frost-deficit maps. Use the [reviewer campaigns](deployments/reviewer-campaigns.md)
+with `surface` for the corrected annual run and `multiday` for the causal
+five-sol run. Pin the source revision and use separate volumes for each campaign.
 Independent held-out skill and complete annual stability require those runs.
 
 ## What must happen before stronger claims or issue closure

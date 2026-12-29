@@ -1,7 +1,8 @@
 # Reviewer campaign preparation and concurrency
 
-The reviewer validation, surface-mass-transport and multiday-calibration entry
-points share `scripts/reviewer_runtime.py`. They require two separate jobs.
+Call `reviewer_runtime.main(campaign)` from your own experiment entry point
+with the repository's `scripts/` directory on the Python path. Use `validation`,
+`surface` or `multiday` for the campaign. Each campaign needs two jobs.
 Use the generic [Nautilus launcher](../../apps/nautalis/README.md), a pinned
 source commit, the same PVC, experiment folder and run ID for both jobs.
 

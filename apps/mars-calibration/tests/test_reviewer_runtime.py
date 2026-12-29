@@ -97,11 +97,9 @@ def test_cpu_prepares_once_and_gpu_rejects_changed_table_or_input(tmp_path,monke
         m.prepared_runtime(source,work,[inputs],prepare_only=False)
 
 
-@pytest.mark.parametrize('folder',['reviewer-validation','reviewer-surface-mass-transport','reviewer-multiday-calibration'])
-def test_campaign_failure_blocks_analysis_and_calibration(tmp_path,monkeypatch,folder):
-    import runpy
+@pytest.mark.parametrize('campaign',['validation','surface','multiday'])
+def test_campaign_failure_blocks_analysis_and_calibration(tmp_path,monkeypatch,campaign):
     m=runtime()
-    monkeypatch.setitem(sys.modules,'reviewer_runtime',m)
     for key in ('SOURCE','WORK','RUN','OUTPUT'): monkeypatch.setenv('EXPERIMENT_'+key+'_DIR',str(tmp_path))
     monkeypatch.setenv('EXPERIMENT_GPU','1')
     monkeypatch.setattr(sys,'argv',['run.py','--gpu-memory-per-worker-mib','100'])
@@ -119,8 +117,8 @@ def test_campaign_failure_blocks_analysis_and_calibration(tmp_path,monkeypatch,f
     monkeypatch.setattr(m,'run_controls',failed)
     monkeypatch.setattr(m.subprocess,'run',lambda *a,**k:pytest.fail('dependent command ran after failure'))
     with pytest.raises(RuntimeError,match='control failed'):
-        runpy.run_path(str(SCRIPT.parents[1]/'experiments'/folder/'run.py'),run_name='__main__')
-    if folder=='reviewer-validation':
+        m.main(campaign)
+    if campaign=='validation':
         monkeypatch.setattr(m,'run_controls',lambda *a:None)
         def complete(command,**kwargs):
             if 'calibration' in command:

@@ -2,12 +2,10 @@
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import signal
 import socket
 from types import SimpleNamespace
@@ -267,21 +265,23 @@ class RuntimeTests(unittest.TestCase):
                 request.assert_not_called()
             self.assertEqual((output/'saved').read_text(),'keep')
 
-    def test_rebuttal_deployer_has_no_import_time_actions(self):
-        path=HERE.parents[1]/'experiments/rebuttal-54586/deploy.py'
-        spec=importlib.util.spec_from_file_location('rebuttal_deploy',path)
-        with patch.object(subprocess,'run') as run,patch.object(subprocess,'check_output') as read:
-            deploy=importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(deploy)
-        run.assert_not_called();read.assert_not_called()
-        for prepare in (True,False):
-            volume,job=deploy.campaign_job(jobs,'example','a'*40,'run','heating',prepare=prepare)
-            pod=job['spec']['template']['spec']
-            self.assertEqual(volume['metadata']['name'],'example')
-            self.assertEqual(pod['volumes'][0]['persistentVolumeClaim']['claimName'],'example')
-            container=pod['containers'][0]
-            self.assertEqual('--prepare-only' in container['args'],prepare)
-            self.assertEqual('nvidia.com/a100' in container['resources']['requests'],not prepare)
+    def test_parallel_preparation_and_compute_share_the_selected_volume(self):
+        options=['--ref','a'*40,'--run-id','v1','--pvc','shared','--parallel','2',
+                 '--experiments','first','second']
+        for name,flags in (('prepare',['--','--prepare-only']),('compute',['--gpu'])):
+            with self.subTest(name=name):
+                args=jobs.parser().parse_args(['--name',name,*options,*flags])
+                volume,job=jobs.manifests(args)['items']
+                pod=job['spec']['template']['spec']
+                self.assertEqual(volume['metadata']['name'],'shared')
+                self.assertEqual(pod['volumes'][0]['persistentVolumeClaim']['claimName'],'shared')
+                container=pod['containers'][0]
+                command=container['args']
+                self.assertEqual(command[command.index('--parallel'):command.index('--')],
+                                 ['--parallel','2','--experiments','first','second'])
+                self.assertEqual('--prepare-only' in command,name=='prepare')
+                self.assertEqual('nvidia.com/a100' in container['resources']['requests'],name=='compute')
+                self.assertNotIn('ttlSecondsAfterFinished',job['spec'])
 
     def test_checked_in_nautilus_manifests_have_no_deadline(self):
         root=HERE.parents[1]

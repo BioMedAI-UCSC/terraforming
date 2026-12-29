@@ -134,7 +134,7 @@ def affected_suites(paths, files):
             return set(SUITES)
         elif '/tests/' in path or path.startswith('apps/nautalis/test_'):
             return set(SUITES)
-        elif path.startswith(('experiments/reviewer-', 'experiments/rebuttal-54586/')) and path.endswith('/run.py'):
+        elif path.startswith('experiments/') and path.endswith('/run.py'):
             selected.update(('runtime', 'calibration'))
         elif path.startswith(('apps/nautalis/', 'experiments/', 'scripts/run_reference_comparison.py',
                               'scripts/reconstruct_native_grid.py')):

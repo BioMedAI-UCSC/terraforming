@@ -629,14 +629,16 @@ top-layer temperature. Dynamics still use a zero top. The radiation interfaces
 remain a frozen reference-column sigma adaptation, rather than the native hybrid
 coordinate. Top-wind and long climate comparisons must check that difference.
 
-The reusable Fortran/MPI runtime and parallel 100-sol preparation/compute
-protocol are described in [the comparison experiment](../experiments/reference-comparison/README.md).
+The [comparison runner](../scripts/run_reference_comparison.py) defaults to
+100 sols. Call `main(framework, resolution)` from your experiment entry point.
+Use `native` with C24 or C48 and `dinosaur` with T21 or T42. Prepare each
+framework on CPU with `--prepare-only` and reuse the same revision and volume
+for computation. Native Fortran runs on CPU.
+
 The frozen native C24 run completed 100 sols with exit code zero in 78,461 seconds
 on six MPI ranks while C48 ran concurrently. Its final logged surface pressure is
-675.477 Pa. The [completion record](../iclr-results/03-benchmarks/reference-comparison/native-c24-100sol.json)
-records the binary/input hashes and final printed diagnostics. NetCDF climate and
-paired performance analysis remain pending; this timing is not an isolated
-hardware benchmark.
+675.477 Pa. NetCDF climate and paired performance analysis remain pending.
+The timing includes concurrent work.
 Saved C24 surface pressure and temperature pass finite/fill-value checks at all
 1,200 saved times on six faces (8,294,400 values). Its original static coordinate
 and map exports were zero. A separate FMS I/O probe identifies an undefined
@@ -646,8 +648,8 @@ The benchmark's frozen binary, inputs and outputs remain unchanged. Future
 native builds apply this diagnostic-only guard. The source-checked coordinate
 sidecars cover the sphere to roundoff and match 36,312 independently exported
 native coordinates within their FP32 storage/FP64 angular roundoff bound.
-See the [metadata recovery instructions](../experiments/reference-comparison/README.md#recover-frozen-grid-metadata)
-and [probe evidence](../iclr-results/03-benchmarks/reference-comparison/native-static-output-probe.json).
+Use the [grid recovery script](../scripts/reconstruct_native_grid.py) to
+recover C24 or C48 coordinates without changing the original files.
 
 ## Explicit CO2 and argon mass
 

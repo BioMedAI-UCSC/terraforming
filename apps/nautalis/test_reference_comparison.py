@@ -1,7 +1,5 @@
 """Checks for frozen inputs, native setup recovery and matched run configuration."""
 import importlib.util
-import copy
-import json
 import os
 from pathlib import Path
 import shlex
@@ -9,33 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('comparison',ROOT/'scripts/run_reference_comparison.py')
 comparison=importlib.util.module_from_spec(spec);spec.loader.exec_module(comparison)
-spec=importlib.util.spec_from_file_location('comparison_deploy',ROOT/'experiments/reference-comparison/deploy.py')
-deploy=importlib.util.module_from_spec(spec);spec.loader.exec_module(deploy)
 
 
 class ComparisonTests(unittest.TestCase):
-    def test_selected_framework_keeps_parallel_resolutions_without_relaunching_other_model(self):
-        for framework in ('native','dinosaur'):
-            args=SimpleNamespace(name='matched-corrected',ref='a'*40,phase='prepare',namespace='razvanlab',
-                input_node='input-node',input_pvc='input-data',context='nautilus',framework=framework)
-            for phase in ('prepare','run'):
-                args.phase=phase
-                body=deploy.comparison_manifests(args)
-                jobs=[item for item in body['items'] if item['kind']=='Job']
-                self.assertEqual(len(jobs),1)
-                job=jobs[0]
-                self.assertIn('-'+framework+'-',job['metadata']['name'])
-                arguments=job['spec']['template']['spec']['containers'][0]['args']
-                self.assertEqual(arguments[arguments.index('--parallel')+1],'2')
-                self.assertEqual(sum(arg.startswith('experiments/reference-comparison/') for arg in arguments),2)
-                self.assertNotIn('activeDeadlineSeconds',job['spec'])
-
     def test_native_build_search_excludes_documentation_before_basename_deduplication(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);nasa=root/'src/AmesGCM';(nasa/'build_run/bin').mkdir(parents=True)
@@ -81,56 +60,6 @@ class ComparisonTests(unittest.TestCase):
                 diagnostic.write_text('changed source')
                 with self.assertRaisesRegex(ValueError,'static diagnostic time gate differs'):
                     comparison.prepare_native(root)
-
-    def test_deployment_has_parallel_cpu_preparation_and_separate_cpu_gpu_compute(self):
-        args=SimpleNamespace(name='matched-v1',ref='a'*40,phase='prepare',namespace='razvanlab',
-            input_node='input-node',input_pvc='input-data',context='nautilus')
-        prepared=deploy.comparison_manifests(args)
-        jobs=[item for item in prepared['items'] if item['kind']=='Job']
-        self.assertEqual(len(jobs),2)
-        for job in jobs:
-            pod=job['spec']['template']['spec'];container=pod['containers'][0]
-            self.assertEqual(pod['nodeSelector'],{'kubernetes.io/hostname':'input-node'})
-            self.assertNotIn('nvidia.com/a100',container['resources']['requests'])
-            self.assertTrue(container['volumeMounts'][-1]['readOnly'])
-            self.assertEqual(container['args'][container['args'].index('--parallel')+1],'2')
-            self.assertEqual(container['args'][-1],'--prepare-only')
-            self.assertIn('terraforming/source-repository',job['metadata']['annotations'])
-        args.phase='run';running=deploy.comparison_manifests(args)
-        self.assertEqual(len(running['items']),2)
-        cpu,gpu=[job['spec']['template']['spec'] for job in running['items']]
-        self.assertNotIn('nvidia.com/a100',cpu['containers'][0]['resources']['requests'])
-        native_env={item['name']:item['value'] for item in cpu['containers'][0]['env']}
-        self.assertEqual(native_env['OMPI_MCA_btl_vader_single_copy_mechanism'],'none')
-        self.assertEqual(native_env['OMPI_MCA_rmaps_base_oversubscribe'],'1')
-        self.assertEqual(gpu['containers'][0]['resources']['requests']['nvidia.com/a100'],'1')
-        self.assertEqual(gpu['priorityClassName'],'opportunistic')
-        for job in running['items']:
-            self.assertNotIn('activeDeadlineSeconds',job['spec'])
-            self.assertNotIn('activeDeadlineSeconds',job['spec']['template']['spec'])
-            self.assertNotIn('ttlSecondsAfterFinished',job['spec'])
-            self.assertEqual(job['spec']['template']['spec']['containers'][0]['args'][-2:],['--sols','100'])
-        args.phase='prepare';args.pvc_prefix='previous-volumes'
-        reused=deploy.comparison_manifests(args)
-        self.assertEqual([item['metadata']['name'] for item in reused['items'] if item['kind']=='PersistentVolumeClaim'],
-                         ['previous-volumes-native','previous-volumes-dinosaur'])
-        args.ref='main'
-        with self.assertRaisesRegex(ValueError,'immutable'): deploy.comparison_manifests(args)
-
-    def test_compute_submission_requires_successful_preparation_with_matching_identity(self):
-        args=SimpleNamespace(name='mars-reference-100sol-v3',ref='a'*40,phase='run',namespace='razvanlab',
-            input_node='input-node',input_pvc='input-data',context='nautilus')
-        body=deploy.comparison_manifests(args);saved=copy.deepcopy(body['items'])
-        for job in saved: job['status']={'succeeded':1}
-        def check():
-            with patch.object(deploy.subprocess,'check_output',side_effect=[json.dumps(job) for job in saved]) as query:
-                deploy.require_prepared(args,body)
-                self.assertEqual([call.args[0][-3] for call in query.call_args_list],
-                    ['mars-reference-100sol-v3-native-prepare','mars-reference-100sol-v3-dinosaur-prepare'])
-        check();saved[0]['status']['succeeded']=0
-        with self.assertRaisesRegex(RuntimeError,'has not succeeded'): check()
-        saved[0]['status']['succeeded']=1;saved[0]['metadata']['annotations']['terraforming/source-revision']='b'*40
-        with self.assertRaisesRegex(RuntimeError,'source or image differs'): check()
 
     def test_partial_checkout_resumes_without_replacing_a_different_revision(self):
         with tempfile.TemporaryDirectory() as temporary:
