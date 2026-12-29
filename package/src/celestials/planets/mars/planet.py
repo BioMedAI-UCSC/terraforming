@@ -81,7 +81,7 @@ MARS_DIURNAL_SWING_AMP: torch.Tensor  = torch.tensor(50.0,     dtype=TF_DTYPE)  
 MARS_THERMAL_TIDE_PA: torch.Tensor    = torch.tensor(30.0,     dtype=TF_DTYPE)  # Pa
 MARS_THERMAL_TIDE_PHASE: torch.Tensor = torch.tensor(-0.7 * math.pi, dtype=TF_DTYPE)  # rad
 
-# Default atmospheric composition (partial pressures in Pa)
+# Default atmospheric composition (column weights g*M/A in Pa)
 MARS_DEFAULT_COMPOSITION: Dict[str, torch.Tensor] = {
     "CO2": torch.tensor(580.0, dtype=TF_DTYPE),
     "N2":  torch.tensor(15.0,  dtype=TF_DTYPE),
@@ -154,7 +154,7 @@ class Mars(Planet):
     greenhouse_factor : float, optional
         Effective greenhouse enhancement (≥1).  Default 1.02.
     composition : dict, optional
-        Species → partial pressure (Pa).  Default is current Mars atmosphere.
+        Species → column weight (Pa).  Default is current Mars atmosphere.
     ice_mass : float, optional
         Initial polar + permafrost ice mass (kg).  Default 5 × 10¹⁵ kg.
     smooth_gates : bool, optional
@@ -241,7 +241,7 @@ class Mars(Planet):
             self._init_composition = {k: v.to(d) for k, v in MARS_DEFAULT_COMPOSITION.items()}
 
         # Composition is the single source of truth for what the atmosphere
-        # contains: rescale the partial pressures so they sum exactly to the
+        # contains: rescale the column weights so they sum exactly to the
         # (elevation-corrected) total surface pressure.
         comp_total = sum(self._init_composition.values())
         self._init_composition = {
@@ -268,16 +268,11 @@ class Mars(Planet):
             _f_north = 0.4 * (_ls_deg - 180.0) / 180.0
         _f_south = 1.0 - _f_north
 
-        # Atmospheric mass follows hydrostatically from the surface pressure:
-        # M_atm = P · 4πR² / g  (the old hardcoded 2.5e16 kg was ~6 % high).
-        _A_planet = 4.0 * math.pi * self.intrinsic_params.radius ** 2
         self.atmosphere = Atmosphere(
             surface_pressure=self._init_pressure.clone(),
-            atmospheric_mass=(
-                self._init_pressure * _A_planet / self.intrinsic_params.gravity
-            ),
             composition=dict(self._init_composition),
         )
+        self._sync_atmospheric_mass()
         self.thermal = Thermal(
             surface_temperature=self._init_temperature.clone(),
             greenhouse_factor=self._init_greenhouse.clone(),
@@ -564,18 +559,23 @@ class Mars(Planet):
     # PRESSURE BOOKKEEPING — composition is the single source of truth
     # ==================================================================
 
+    def _sync_atmospheric_mass(self) -> None:
+        area = 4.0 * math.pi * self.intrinsic_params.radius ** 2
+        self.atmosphere.atmospheric_mass = self.atmosphere.surface_pressure * area / self.intrinsic_params.gravity
+
     def _sync_composition_co2(self) -> None:
         """Keep ``composition["CO2"]`` consistent with the evolving total.
 
         All bulk pressure change (polar-cap exchange, atmospheric escape) is
         CO₂ — the other species neither condense nor escape at these rates —
-        so the CO₂ partial pressure is the total minus the inert partials:
+        so the CO₂ column weight is the total minus the inert partials:
 
             P_CO2 = P_total − Σ P_i (i ≠ CO2)
 
         The floor at 0 covers deep-collapse states where the total approaches
         the inert background; it is unreachable in current-Mars regimes.
         """
+        self._sync_atmospheric_mass()
         others = sum(
             v for k, v in self.atmosphere.composition.items() if k != "CO2"
         )
@@ -627,34 +627,38 @@ class Mars(Planet):
     def inject(self, schedule: dict[str, float | torch.Tensor]) -> None:
         """Add GHGs to atmosphere.composition (kg → Pa) and resync GHF.
 
-        Each compound's partial pressure increases by ΔP = M·g / A_surface.
-        Unknown compounds are added to composition on first injection.
+        Each compound's column weight increases by ΔP = M·g / A_surface.
+        Validate the whole schedule before changing the atmosphere.
         After this call ``mars.thermal.greenhouse_factor`` and ``mars.delta_F``
         reflect the updated atmospheric state.
 
         Masses may be tensors: ΔP is computed in tensor arithmetic so
         gradients flow from an injected mass to the greenhouse factor.
         """
+        from src.interventions.forcing import delta_F_from_composition
+        g = self.intrinsic_params.gravity
+        area = 4.0 * math.pi * self.intrinsic_params.radius ** 2
+        composition = dict(self.atmosphere.composition)
+        pressure = self.atmosphere.surface_pressure
+        for name, kg in schedule.items():
+            mass = torch.as_tensor(kg, dtype=TF_DTYPE, device=self._device)
+            if not torch.isfinite(mass).all() or (mass < 0).any():
+                raise ValueError("injected masses must be finite and nonnegative")
+            increment = mass * g / area
+            composition[name] = composition.get(name, 0.) + increment
+            pressure = pressure + increment
+        forcing = delta_F_from_composition(composition, pressure)
         if self._baseline_ghf is None:
             self._init_ghg()
-        g = self.intrinsic_params.gravity
-        A = 4.0 * math.pi * self.intrinsic_params.radius ** 2
-        dP_total = torch.zeros((), dtype=TF_DTYPE, device=self._device)
-        for name, kg in schedule.items():
-            dP = torch.as_tensor(kg, dtype=TF_DTYPE, device=self._device) * g / A
-            if name in self.atmosphere.composition:
-                self.atmosphere.composition[name] = self.atmosphere.composition[name] + dP
-            else:
-                self.atmosphere.composition[name] = dP
-            dP_total = dP_total + dP
-        # Injected mass raises the total pressure — the mass budget must see
-        # what the forcing sees.
-        self.atmosphere.surface_pressure = self.atmosphere.surface_pressure + dP_total
-        self._recompute_greenhouse_factor()
+        self.atmosphere.composition = composition
+        self.atmosphere.surface_pressure = pressure
+        self._sync_atmospheric_mass()
+        self._recompute_greenhouse_factor(forcing)
 
     def decay_ghg(self, dt_years: float) -> None:
         """Exponentially decay all COMPOUNDS-registered gases in composition.
 
+        dt_years is elapsed time in Earth Julian years, matching the registry.
         Only species present in the COMPOUNDS registry (the seven super-GHGs)
         are decayed. Background gases (CO₂, N₂, Ar) are unaffected.
         """
@@ -671,6 +675,7 @@ class Mars(Planet):
         self.atmosphere.surface_pressure = (
             self.atmosphere.surface_pressure - dP_lost
         ).clamp(min=0.0)
+        self._sync_atmospheric_mass()
         self._recompute_greenhouse_factor()
 
     @property
@@ -682,7 +687,7 @@ class Mars(Planet):
             self.atmosphere.surface_pressure,
         )
 
-    def _recompute_greenhouse_factor(self) -> None:
+    def _recompute_greenhouse_factor(self, dF: torch.Tensor | None = None) -> None:
         """Sync ``thermal.greenhouse_factor`` from current atmosphere composition.
 
             GHF_new = GHF_base × (1 + relu(ΔF) / F_in_base)^(1/4)
@@ -693,7 +698,8 @@ class Mars(Planet):
         """
         if self._baseline_ghf is None or self._baseline_olr is None:
             return
-        dF = self.delta_F
+        if dF is None:
+            dF = self.delta_F
         GHF_new = self._baseline_ghf * torch.pow(
             1.0 + torch.relu(dF) / self._baseline_olr, 0.25
         )

@@ -745,14 +745,16 @@ def _co2_state():
     return coords, specs, grid, f, cf, state
 
 
-def _column_masses(grid, state):
-    """Global atmospheric and frost mass via proper spherical quadrature weights.
+def _column_masses(coords, state):
+    """Global atmospheric and condensed mass via spherical quadrature weights.
 
     Uses the grid's Gaussian ``quadrature_weights`` (which integrate exactly over
     the sphere, sum = 4*pi) rather than a raw cos(lat) approximation, so the
     conservation residual reflects the physics, not the integration rule.
     """
+    grid = coords.horizontal
     dyn, ice = state.dynamics, state.co2_ice
+    ice = ice + physics.cloud_pressure_equivalent(state, coords)
     w = np.asarray(grid.quadrature_weights)  # (n_lon, n_lat)
     ps = np.asarray(np.exp(grid.to_nodal(dyn.log_surface_pressure)))[0]
     return float((ps * w).sum()), float((np.asarray(ice)[0] * w).sum())
@@ -773,6 +775,41 @@ class TestCO2FrostPoint:
     def test_finite_in_vacuum(self):
         assert np.isfinite(float(physics.co2_frost_point_k(0.0)))
 
+    def test_issue_77_frost_point_uses_co2_partial_pressure(self):
+        # Regression (#77): the frost point was evaluated at total surface
+        # pressure, so a CO2/N2 mixture condensed as if it were pure CO2.
+        # At 610 Pa total the frost point is ~148 K; at 50% CO2 (305 Pa
+        # partial) it is ~143 K. A 145.5 K surface lies between the two.
+        coords, specs, _, _, cf, state = _co2_state()
+        state = state._replace(
+            surface_temperature=jnp.full_like(state.surface_temperature, 145.5)
+        )
+
+        _, dice_pure, _ = physics._co2_surface_tendencies(
+            state, coords, specs, MARS_BODY_3D, cf,
+        )
+        mixed = dataclasses.replace(cf, co2_mole_fraction=0.5)
+        _, dice_mixed, _ = physics._co2_surface_tendencies(
+            state, coords, specs, MARS_BODY_3D, mixed,
+        )
+
+        # Pure CO2: surface is below the frost point, so frost forms.
+        assert np.all(np.asarray(dice_pure) > 0.0)
+        # Half CO2: surface is above the (lower) frost point, so no frost forms.
+        assert np.all(np.asarray(dice_mixed) <= 0.0)
+
+    def test_co2_mole_fraction_defaults_to_pure_co2(self):
+        """The default keeps existing runs and calibrations unchanged."""
+        cf = mars_gcm.co2_forcing()
+        assert cf.co2_mole_fraction == 1.0
+
+    @pytest.mark.parametrize("fraction", [0.0, -0.1, 1.5, float("nan")])
+    def test_co2_mole_fraction_outside_unit_interval_is_rejected(self, fraction):
+        coords, specs, _, forcing, cf, _ = _co2_state()
+        bad = dataclasses.replace(cf, co2_mole_fraction=fraction)
+        with pytest.raises(ValueError, match="co2_mole_fraction"):
+            physics.forced_co2_primitive_equations(coords, MARS_BODY_3D, forcing, bad, specs=specs)
+
 
 class TestCO2Cycle:
 
@@ -780,9 +817,9 @@ class TestCO2Cycle:
         coords, specs, grid, _, _, state = _co2_state()
         pressure_scale = float(specs.dimensionalize(1.0, _u.pascal).magnitude)
         state = state._replace(co2_ice=jnp.full_like(state.co2_ice, -2.0 / pressure_scale))
-        before = sum(_column_masses(grid, state))
+        before = sum(_column_masses(coords, state))
         projected = physics.project_co2_reservoirs(state, coords, specs)
-        after = sum(_column_masses(grid, projected))
+        after = sum(_column_masses(coords, projected))
         assert np.min(np.asarray(projected.co2_ice)) >= 0.0
         assert after == pytest.approx(before, rel=1e-7)
 
@@ -800,9 +837,9 @@ class TestCO2Cycle:
             co2_forcing=cf,
             dt_seconds=600.0,
         )
-        total0 = sum(_column_masses(grid, state))
+        total0 = sum(_column_masses(coords, state))
         final = integrate(advance, state, 200)
-        total1 = sum(_column_masses(grid, final))
+        total1 = sum(_column_masses(coords, final))
         assert np.min(np.asarray(final.co2_ice)) >= 0.0
         assert total1 == pytest.approx(total0, rel=2e-10)
 
@@ -838,9 +875,9 @@ class TestCO2Cycle:
             co2_forcing=cf,
             dt_seconds=dt_seconds,
         )
-        total0 = sum(_column_masses(grid, state))
+        total0 = sum(_column_masses(coords, state))
         final = integrate(advance, state, steps)
-        total1 = sum(_column_masses(grid, final))
+        total1 = sum(_column_masses(coords, final))
         pressure_scale = float(specs.dimensionalize(1.0, _u.pascal).magnitude)
         expected_loss = (
             cf.escape_rate_kg_s
@@ -862,10 +899,10 @@ class TestCO2Cycle:
             coords, MARS_BODY_3D, f, cf, specs=specs
         )
         step = jax.jit(stepper(eq, 600.0, specs))
-        a0, i0 = _column_masses(grid, state)
+        a0, i0 = _column_masses(coords, state)
         for _ in range(200):
             state = step(state)
-        a1, i1 = _column_masses(grid, state)
+        a1, i1 = _column_masses(coords, state)
         assert i0 == pytest.approx(0.0)
         assert i1 > 0.0  # frost formed at the winter pole
         assert a1 < a0   # atmosphere lost the condensed mass

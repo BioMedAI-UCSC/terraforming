@@ -10,7 +10,7 @@
 | `coordinates.py` | Spectral grid (`T21…T170`) × equidistant sigma levels. |
 | `dynamics.py` | Dry `PrimitiveEquationsSigma`, semi-implicit stepper, scan integrator. |
 | `framework/physics/gcm.py` | Reusable column physics: orbit, radiation, surface exchange, PBL, convection, regolith, CO₂ cycle. |
-| `ames_radiation.py` | Bilinear interpolation of the bundled Ames 12-band correlated-k CO₂ tables + fixed dust optics. |
+| `correlated_k.py` | Bilinear interpolation of the bundled Ames 12-band correlated-k CO₂ tables + fixed dust optics. |
 | `topography.py` | MOLA MEGDR raster → nodal → modal orography (SHA-256 verified). |
 | `surface.py` | Interpolate an albedo/thermal-inertia (TES) dataset to the grid. |
 | `dust.py` | Interpolate an Ames seasonal dust (τ, z_max) scenario to the grid. |
@@ -41,7 +41,7 @@ two-stream). Optical depth per layer scales with local pressure ratio and a
 temperature ratio raised to per-band exponents. Two closures:
 - **Ames correlated-k (when `co2_radiation_enabled` and `ames_correlated_k_enabled`)**: gas SW/LW optical
   depths from `correlated_k_optical_depths` (bilinear in T and log-p over the
-  bundled `ames_co2_12band.npz` table), split into split-Gaussian channels
+  bundled `co2_12band_tables.npz` table), split into split-Gaussian channels
   (`channel_weights`). Dust adds an energy-conserving hemispheric two-stream layer
   (reflectance/transmittance from single-scattering albedo ω and asymmetry g),
   thermal emission split by interpolated Planck band fractions
@@ -95,7 +95,21 @@ atmospheric mass** → p_s drops); deposited frost sublimes back when insolation
 warms it, restoring mass. Frost `co2_ice` is stored in **pressure-equivalent**
 units so the phase-change tendency balances `d(p_s) = −d(ice) − escape`. The
 frost point is either constant or the Clausius–Clapeyron curve
-`T_sat = 3182.48/(23.3494 − ln p_hPa)` (`co2_frost_point_k`). `energy_limited`
+`T_sat = 3182.48/(23.3494 − ln p_hPa)` (`co2_frost_point_k`), evaluated at the
+CO₂ partial pressure `p_CO2 = co2_mole_fraction · p_s` (#77). Atmospheric
+CO₂ condensation and cloud saturation adjustment evaluate frost points at the
+same fraction of each layer pressure `σ·p_s`, while single-step condensation
+caps in surface exchange, finite-rate cloud exchange, and saturation adjustment
+convert `co2_mole_fraction` to a CO₂ mass fraction (44.01 g/mol CO₂ vs.
+`background_molar_mass_g_mol`, default 28.014 g/mol N₂; saturation adjustment
+carries the smaller of that mass fraction and 10% of initial gas across sweeps).
+Within a step, finite-rate cloud exchange receives the column CO₂ budget left
+after surface frost tendency (`max(0, y·p_s − S)`), and post-step saturation
+accounts for pre-settling net surface deposition `S > 0` via
+`max(0, y·p_s − (1 − y)·S)`, preserving pure-CO₂ behavior when `y = 1`.
+The fraction is a single constant: the 3-D state carries no prognostic
+composition field across steps, so condensation does not change the mixture and
+gases are not transported separately. `energy_limited`
 mode ties the rate to the surface-energy residual (no tuned relaxation constant).
 Because multistage IMEX does not preserve positivity, `positivity_preserving_co2_step`
 repairs frost after each complete step by removing a negative-frost deficit from
@@ -103,7 +117,21 @@ atmospheric pressure. It then rescales the pressure field by a single factor so
 the Gaussian-quadrature global atmosphere/frost integral matches the pre-step
 inventory minus exact configured escape. This corrects drift from advancing
 logarithmic pressure; it does not impose exact local transport conservation.
-Pass `body`, `co2_forcing` and `dt_seconds` to the wrapper when escape is nonzero.
+Pass `body`, `co2_forcing` and `dt_seconds` to the wrapper for cloud settling or escape.
+
+Atmospheric phase change compares each layer with the frost point at its layer
+pressure. Latent heat warms the air while condensed mass enters a transported
+ice tracer. Ice can sublimate or settle to the surface. The exchange operators
+include heat and momentum carried with mass and heat released during settling.
+The default applies saturation to the predicted state after existing-cloud
+settling, with conservative sigma remapping of energy and momentum. The
+finite-rate operator remains an explicit ablation. The global mass target
+includes suspended ice. Raw, repaired, settled, saturation-adjusted and final
+exchange budgets are available through `return_diagnostics=True`; they do not
+establish conservation of the complete dry dynamical core.
+
+Mars radiation uses the Ames north/south CO₂ frost albedo and emissivity above
+2 kg/m² of frost. Unabsorbed downward infrared is reflected at the surface.
 
 ### 6. The dynamics⊕physics composition
 `forced_co2_primitive_equations` builds a `parameterization(state)` that sums all
@@ -115,7 +143,7 @@ state's own `sim_time` field (initialise to 0.0).
 ## Data Structures
 
 - **`ColumnPhysicsState`** (NamedTuple pytree): `dynamics` (dinosaur `State`) +
-  `surface_temperature`, `co2_ice`, `ground_temperature`. Chosen so surface
+  `surface_temperature`, `co2_ice`, `ground_temperature`, `surface_momentum`. Chosen so surface
   reservoirs ride along without being advected as tracers.
 - **Regolith**: 12 skin-depth-scaled soil layers (`_REGOLITH_LAYER_FRACTIONS`),
   the deepest retaining seasonal memory (beyond the annual skin depth); conservative
@@ -164,7 +192,7 @@ Tests mirror the source tree under `package/tests/gcm3d/`. Coverage includes:
 - **Physics invariants**: positive temperatures, exact energy closure, CO₂ mass
   budget, frost positivity (`test_physics.py`).
 - **Assets**: MOLA checksum, Ames table interpolation (`test_topography.py`,
-  `test_ames_radiation.py`).
+  `test_correlated_k.py`).
 
 ## Resolved implementation checks
 
