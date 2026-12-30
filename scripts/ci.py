@@ -20,7 +20,7 @@ MODULES = {
         'saturation_pressure soil_frost surface_maps terrain_drag thermal_relaxation',
     'particles': 'bulk_water dust dust_background dust_coagulation dust_control dust_lifting '
         'dust_scenario particle_sedimentation prescribed_dust tracer_transport water_moments water_surface',
-    'neural': 'control_metrics neural_framework neural_temp radiation_training_budget',
+    'neural': 'control_metrics model_api neural_framework neural_temp radiation_training_budget',
 }
 DIRECTORIES = {
     'legacy': ('package/tests/engine', 'package/tests/interventions', 'package/tests/mars'),

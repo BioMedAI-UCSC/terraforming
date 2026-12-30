@@ -155,11 +155,11 @@ The base package can be installed without Dinosaur when only the Torch model is
 needed. The three-dimensional model requires the `gcm3d` optional dependency:
 
 ```bash
-pip install 'terraforming[gcm3d]'
+pip install -e './package[gcm3d]'
 ```
 
-External MOLA and surface datasets are staged separately. See
-[the data-staging guide](docs/scripts/gcm3d-data.md).
+The Python `MarsGCM` preset includes the [seven Ames inputs](config/data/README.md).
+For other map products used by the CLI, see the [data-staging guide](docs/scripts/gcm3d-data.md).
 
 ## Run the Mars GCM
 
@@ -212,7 +212,64 @@ can be reused. Maps and comparison figures can be exported as PNG with legends.
 
 ## Python API
 
-The canonical imports make the generic/Mars boundary explicit:
+### Present-day Mars
+
+```python
+from terraforming import MarsGCM
+
+model = MarsGCM()
+state = model.initialize()
+forecast = model.run(state, steps=16)
+print(model.config, forecast.surface_temperature[0].shape)
+```
+
+`MarsGCM().run(sols=1)` starts from rest and advances one model sol (384 steps).
+The default T21 grid has 64 longitudes, 32 latitudes and 56 layers. Each step
+lasts 231 seconds. Radiation updates every eight steps. The model solves
+two longitudes at a time to limit memory use. Set `longitude_batch_size=None`
+to solve all columns together on a larger device.
+The model uses 64-bit calculations internally. Set
+`jax.config.update("jax_enable_x64", True)` before you create training arrays
+or trace a loss with JAX to keep the same precision outside the model.
+
+`MarsGCM(resolution="T42", layers=56, dust_scale=1.3)` increases the seasonal
+MY30 dust forcing by 30%. The run option `model.run(state, steps=16, dust_scale=1.3)`
+scales the suspended dust mass and number once, at the start of the forecast.
+Let dust accumulate first because the cold start has no suspended dust.
+The [dust recovery notebook](notebooks/01_mars_dust_recovery.ipynb) shows how
+to calculate the loss, check its derivative and recover a synthetic multiplier.
+
+### Learned heating
+
+Pass a JAX function that takes trainable parameters and a feature array.
+The default axes are longitude, latitude and channel. The model uses one
+output per cell and limits heating to ±0.0002 K/s with a hyperbolic tangent.
+The same heating applies to each layer during the dynamics stages.
+
+```python
+import jax
+from terraforming import HEALPix, MarsGCM
+
+jax.config.update("jax_enable_x64", True)
+
+def apply(params, faces):
+    return params["gain"] * faces[..., :1] / 200.0
+
+model = MarsGCM(neural_component=apply, grid_adapter=HEALPix(nside=8))
+initial = model.initialize()
+forecast = model.run(initial, steps=1, params={"gain": 0.0})
+```
+
+Install `healpy` for this optional adapter. It maps fields to 12 faces
+with axes (face, y, x, channel) and interpolates the result back to the GCM.
+Use a JAX U-Net in place of `apply` with output shape `(12, 8, 8, 1)` for this example.
+The adapter uses bilinear interpolation for temperature corrections. It does
+not conserve mass. Omit `grid_adapter` for native-grid models. A custom adapter
+accepts `(grid, apply)` and returns a function of `(params, features)`.
+Use `model.features(state)` to prepare training inputs. Fit any normalization
+on training data and apply it inside the network.
+
+### Low-level map API
 
 ```python
 from src.celestials.planets.mars import MARS_BODY_3D

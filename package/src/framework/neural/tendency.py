@@ -20,7 +20,6 @@ def state_feature_schema(n_layers):
 def state_features(state, coords, specs, body, forcing):
     """Build local, current-state-only policy inputs with shape ``(lon, lat, features)``."""
     grid = coords.horizontal
-    n = coords.vertical.layers
     air = grid.to_nodal(state.dynamics.temperature_variation) + jnp.asarray(
         reference_temperature(coords, body))[:, None, None]
     surface = state.surface_temperature[0]
@@ -73,7 +72,7 @@ class NeuralTendency:
     def init(self, key):
         return self.model.init(key)
 
-    def bind(self, params, normalization, *, coords=None, specs=None, body=None,
+    def bind(self, params, normalization=None, *, coords=None, specs=None, body=None,
              forcing=None, apply=None):
         """Bind a state-only callable for ``forced_primitive_equations``.
 
@@ -87,9 +86,11 @@ class NeuralTendency:
             if coords.vertical.layers != self.n_layers:
                 raise ValueError("neural tendency layer count does not match coordinates")
             features = state_features(state, coords, specs, body, forcing)
-            if features.shape[-1] != normalization.mean.shape[-1]:
-                raise ValueError("neural tendency normalization feature count mismatch")
-            raw = (self.model.apply if apply is None else apply)(params, normalization.apply(features))
+            if normalization is not None:
+                features = normalization.apply(features)
+            raw = (self.model.apply if apply is None else apply)(params, features)
+            if raw.shape != (*features.shape[:2], 1):
+                raise ValueError("neural heating must have shape (longitude, latitude, 1)")
             heating_si = self.maximum_heating_k_s * jnp.tanh(raw[..., 0])
             heating_nd = specs.nondimensionalize(heating_si * scales.units.kelvin / scales.units.second)
             heat_modal = coords.horizontal.to_modal(

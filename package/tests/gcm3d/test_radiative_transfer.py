@@ -97,3 +97,25 @@ def test_reference_callback_uses_positive_native_top_and_current_top_temperature
     np.testing.assert_allclose(captured['strat'],195.,rtol=3e-14)
     assert np.min(captured['half'][0])>0. and coords.vertical.boundaries[0]==0.
     np.testing.assert_allclose(captured['full'],.5*(captured['half'][:-1]+captured['half'][1:]),rtol=2e-15)
+
+
+def test_longitude_batches_match_full_flux_and_gradient():
+    from functools import partial
+    from src.framework.physics.radiative_transfer import _batched_fluxes
+
+    surface=190.+jnp.arange(12).reshape(4,3)
+    half=jnp.broadcast_to(jnp.array([.001,80.,320.,610.])[:,None,None],(4,4,3))
+    solar=jnp.array([12.7,24.2,54.6,145.9,354.9,657.5,106.3])/1.524**2
+
+    def solve(fluxes,temperature):
+        return fluxes(jnp.broadcast_to(temperature,(3,4,3)),surface,half,(half[1:]+half[:-1])*.5,
+            .6,solar,.25,.95,3.72,particle_optics=None,daylight_fraction=1.,
+            stratosphere_temperature=temperature,water_mass_fraction=None)
+
+    def evaluate(fluxes):
+        return jax.jit(lambda t:jax.jvp(partial(solve,fluxes),(t,),(jnp.ones_like(t),)))(surface)
+
+    full=evaluate(column_fluxes)
+    batched=evaluate(partial(_batched_fluxes,2))
+    for expected,actual in zip(jax.tree.leaves(full),jax.tree.leaves(batched),strict=True):
+        np.testing.assert_allclose(actual,expected,rtol=1e-11,atol=1e-11)

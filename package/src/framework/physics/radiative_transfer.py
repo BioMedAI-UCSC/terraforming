@@ -5,7 +5,7 @@ by NASA. NASA Open Source Agreement 1.3; see the repository's Ames reference.
 """
 from src.framework.physics.tracer_transport import tracer_to_nodal
 import numpy as np
-from src.framework.gcm._dinosaur import jnp,scales
+from src.framework.gcm._dinosaur import jax,jnp,scales
 from src.framework.gcm.dynamics import reference_temperature
 from src.framework.physics.radiation_grid import radiation_grid
 from src.framework.physics.optical_depth import gas_subgrid,aggregate_optics
@@ -83,10 +83,36 @@ def column_fluxes(temperature,surface_temperature,pressure_half,pressure_full,
         convergence,-netup[-1],-netup[0],stratosphere_flux_convergence_w_m2=strat_ir+strat_sw)
 
 
+def _batched_fluxes(width,temperature,surface,half,full,mu,solar,albedo,emissivity,gravity,
+                    *,particle_optics,daylight_fraction,stratosphere_temperature,water_mass_fraction,**options):
+    """Solve independent longitude strips to limit spectral intermediates during differentiation."""
+    shape=temperature.shape[-2:]
+    if not isinstance(width,int) or isinstance(width,bool) or width<1 or shape[0]%width:
+        raise ValueError('longitude_batch_size must be a positive divisor of the longitude count')
+
+    def solve(i):
+        def subset(x):
+            field=jnp.asarray(x)
+            if field.ndim<2 or field.shape[-2:]!=shape:
+                field=jnp.broadcast_to(field,field.shape[:-2]+shape)
+            return jax.lax.dynamic_slice_in_dim(field,i*width,width,axis=-2)
+        return column_fluxes(subset(temperature),subset(surface),subset(half),subset(full),subset(mu),
+            solar,subset(albedo),subset(emissivity),gravity,particle_optics=jax.tree.map(subset,particle_optics),
+            daylight_fraction=subset(daylight_fraction),stratosphere_temperature=subset(stratosphere_temperature),
+            water_mass_fraction=None if water_mass_fraction is None else subset(water_mass_fraction),**options)
+
+    def merge(field):
+        if field.ndim==1:  # Scalar diagnostics are common to all strips.
+            return field[0]
+        return jnp.moveaxis(field,0,-3).reshape(field.shape[1:-2]+shape)
+    return jax.tree.map(merge,jax.lax.map(jax.checkpoint(solve),jnp.arange(shape[0]//width)))
+
+
 def make_radiation_component(particle_provider,*,radiation_interval_seconds=1848.,
                              radiation_mode='12band',water_vapor_tracer=None,cia_molar_fractions=None,
                              solar_nonlte=True,nonlte_tracers=None,scale_surface_flux=False,
-                             linear_k_interpolation=False,shortwave_ramp_sols=-1.,fixed_calendar_date=-1):
+                             linear_k_interpolation=False,shortwave_ramp_sols=-1.,fixed_calendar_date=-1,
+                             longitude_batch_size=None):
     """Build the Ames backend callback with an explicit particle-input provider.
 
     The provider receives (state, coords, specs, body, forcing, radiation_grid)
@@ -99,6 +125,10 @@ def make_radiation_component(particle_provider,*,radiation_interval_seconds=1848
     """
     import math
     import dataclasses
+    from functools import partial
+    if longitude_batch_size is not None and cia_molar_fractions is not None:
+        raise ValueError('longitude batching does not support collision absorption')
+    solve=column_fluxes if longitude_batch_size is None else partial(_batched_fluxes,longitude_batch_size)
     if not math.isfinite(radiation_interval_seconds) or radiation_interval_seconds<=0.:
         raise ValueError('radiation averaging interval must be finite and positive')
     if not math.isfinite(shortwave_ramp_sols):
@@ -139,7 +169,7 @@ def make_radiation_component(particle_provider,*,radiation_interval_seconds=1848
             _,mu,daylight=daylight_geometry(declination,latitude)
         solar=radiation_tables_jax(radiation_mode)['solar_weights']*solar_flux(calendar,forcing)
         water=(None if water_vapor_tracer is None else tracer_to_nodal(grid,state.dynamics.tracers[water_vapor_tracer]))
-        flux=column_fluxes(temperature,surface,half,full,mu,solar,
+        flux=solve(temperature,surface,half,full,mu,solar,
             forcing.albedo,forcing.emissivity,body.gravity_m_s2,particle_optics=particles,
             daylight_fraction=daylight,radiation_mode=radiation_mode,water_mass_fraction=water,
             cia_molar_fractions=cia_molar_fractions,stratosphere_temperature=strat,
