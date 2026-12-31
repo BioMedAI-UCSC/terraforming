@@ -4,7 +4,7 @@ Install the `gcm3d` extra to run the differentiable Mars circulation model.
 The wheel includes the NASA Ames surface, terrain and dust inputs.
 
 ```python
-from terraforming import MarsGCM
+from src.celestials.planets.mars import MarsGCM
 
 model = MarsGCM()
 forecast = model.run(steps=16)

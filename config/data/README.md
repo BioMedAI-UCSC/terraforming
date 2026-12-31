@@ -18,7 +18,7 @@ The [dust recovery notebook](../../notebooks/01_mars_dust_recovery.ipynb) starts
 It uses a reference dry pressure of 705 Pa and a soil temperature that varies with latitude.
 The model first builds up airborne dust. The experiment then generates its own target temperatures.
 
-The Python package uses the link `package/terraforming/ames_inputs` to include these files in the wheel.
+The Mars package uses `package/src/celestials/planets/mars/ames_inputs` to include these files in the wheel.
 To verify the source files on macOS, run `shasum -a 256 -c SHA256SUMS` from this directory.
 
 ## Source notice

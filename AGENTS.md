@@ -17,6 +17,10 @@ that was not checked and any material risk.
 
 ## Nautilus deployments
 
+- Always run heavy workloads on Nautilus. This includes CPU and GPU simulations,
+  checkpoint replays, training, large data processing and compute-intensive
+  tests. Keep laptop work to editing, small checks and job management. If the
+  cluster is busy, leave the work queued there.
 - Run independent experiments in parallel. Use concurrent experiments or an
   experiment matrix for every deployment. Size concurrency from measured GPU
   memory use and monitor GPU utilization. Increase useful parallel work when
@@ -27,6 +31,20 @@ that was not checked and any material risk.
 - Do not set Job or Pod deadlines, use timeout wrappers, or add automatic timed
   deletion. Do not stop running experiments because a time estimate or compute
   budget was reached. Let them finish unless the user asks to stop them.
+
+## GCM and model boundaries
+
+- Keep each planet's GCM, defaults and initialization under its own
+  `package/src/celestials/planets/<planet>/` package. Import `MarsGCM`
+  from `src.celestials.planets.mars`.
+- Reserve the `terraforming` API for tools such as interventions. Keep the
+  shared GCM independent of planets, experiments and external model packages.
+- Use the upstream model when one exists. For a HEALPix U-Net, import
+  NVIDIA PhysicsNeMo. Do not rewrite its network, padding or layers.
+- Keep model-specific adapters, training settings, channel selection and
+  optional dependencies in the example or integration that uses them.
+  Pass physical fields through a generic interface. Test the actual external
+  model and state where gradients stop.
 
 ## Agent skills
 

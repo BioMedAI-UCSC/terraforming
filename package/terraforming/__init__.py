@@ -1,6 +1,5 @@
-"""Public interface for the differentiable Mars circulation model."""
+"""Tools for planetary interventions."""
 
-from .healpix import HEALPix
-from .mars import MarsGCM
+from src import interventions
 
-__all__ = ["MarsGCM", "HEALPix"]
+__all__ = ["interventions"]

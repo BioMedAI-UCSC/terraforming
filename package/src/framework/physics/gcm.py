@@ -402,6 +402,26 @@ class ColumnPhysicsState(NamedTuple):
     auxiliary_fields: dict[str,Array] | None = None
 
 
+def state_fields(state: ColumnPhysicsState, coords, specs, body, forcing):
+    """Resolve physical fields on the native grid with vertical levels first."""
+    grid = coords.horizontal
+    air = grid.to_nodal(state.dynamics.temperature_variation) + jnp.asarray(
+        reference_temperature(coords, body))[:, None, None]
+    surface = state.surface_temperature[0]
+    pressure = jnp.exp(grid.to_nodal(state.dynamics.log_surface_pressure))[0] * float(
+        specs.dimensionalize(1.0, scales.units.pascal).magnitude)
+    wind = spherical_harmonic.vor_div_to_uv_nodal(
+        grid, state.dynamics.vorticity, state.dynamics.divergence)
+    velocity_unit = scales.units.meter / scales.units.second
+    eastward = specs.dimensionalize(wind[0], velocity_unit).magnitude
+    northward = specs.dimensionalize(wind[1], velocity_unit).magnitude
+    seconds = state.dynamics.sim_time / float(specs.nondimensionalize(1.0 * scales.units.second))
+    insolation = solar_flux(seconds, forcing) * cos_zenith_nodal(
+        seconds, grid.latitudes, grid.longitudes, forcing)
+    return dict(air_temperature_k=air, surface_temperature_k=surface, surface_pressure_pa=pressure,
+                eastward_wind_ms=eastward, northward_wind_ms=northward, insolation_w_m2=insolation)
+
+
 class SurfaceEnergyDiagnostics(NamedTuple):
     absorbed_shortwave_w_m2: object
     outgoing_longwave_w_m2: object

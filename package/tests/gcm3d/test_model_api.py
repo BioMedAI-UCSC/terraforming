@@ -1,4 +1,4 @@
-"""Public Mars preset, neural grid adapter and gradient checks."""
+"""Public Mars preset, external forecasts and gradient checks."""
 
 from dataclasses import replace
 
@@ -7,8 +7,8 @@ import pytest
 
 pytest.importorskip("dinosaur")
 from src.framework.gcm._dinosaur import jax, jnp
-from src.framework.gcm.coordinates import grid
-from terraforming import HEALPix, MarsGCM
+from src.celestials.planets.mars import MarsGCM
+from terraforming import interventions
 
 jax.config.update("jax_enable_x64", True)
 
@@ -28,6 +28,37 @@ def test_mars_defaults_and_cold_start(model):
     assert np.isfinite(state.surface_temperature).all()
     np.testing.assert_allclose(model.area_weights.sum(), 1.0)
     np.testing.assert_array_equal(state.dynamics.tracers["dust_mass"], 0.0)
+
+
+def test_mars_owns_simulation_and_exposes_physical_fields(model):
+    assert MarsGCM.__module__.startswith("src.celestials.planets.mars.")
+    assert interventions.InterventionController.__module__ == "src.interventions.controller"
+    state = model.initialize()
+    fields = model.fields(state)
+    for wind in ("eastward_wind_ms", "northward_wind_ms"):
+        assert fields[wind].shape == (56, 64, 32)
+        np.testing.assert_allclose(fields[wind], 0.0, atol=1e-12)
+    np.testing.assert_allclose(fields["air_temperature_k"], 170.0, atol=1e-10)
+    np.testing.assert_allclose(fields["surface_temperature_k"], state.surface_temperature[0])
+    np.testing.assert_allclose(fields["insolation_w_m2"], model.features(state)[..., -1])
+    assert fields["elevation_m"].shape == (64, 32)
+
+
+def test_external_forecast_receives_the_advanced_state_once(model, monkeypatch):
+    initial = model.initialize()
+    calls = []
+
+    def predict(fields):
+        calls.append(fields["surface_temperature_k"])
+        return fields["surface_temperature_k"] + 1.0
+
+    def advance(state):
+        return state._replace(surface_temperature=state.surface_temperature + 2.0)
+
+    monkeypatch.setattr(model, "_step", advance)
+    result = model.run(initial, steps=3, output=predict)
+    assert len(calls) == 1
+    np.testing.assert_allclose(result, initial.surface_temperature[0] + 7.0)
 
 
 def test_duration_dust_and_params_validation(model):
@@ -58,22 +89,6 @@ def test_one_time_dust_scaling_and_sol_conversion(model, monkeypatch):
     for name in ("dust_mass", "dust_number"):
         np.testing.assert_allclose(result.dynamics.tracers[name], 1.3)
         np.testing.assert_array_equal(state.dynamics.tracers[name], 1.0)
-
-
-def test_healpix_constant_and_gradient():
-    pytest.importorskip("healpy")
-
-    def apply(gain, faces):
-        assert faces.shape == (12, 8, 8, 2)
-        return gain * faces[..., :1]
-
-    component = HEALPix(8)(grid("T21"), apply)
-    features = jnp.ones((64, 32, 2))
-    np.testing.assert_allclose(component(2.0, features), 2.0, atol=1e-12)
-    grad = jax.grad(lambda gain: component(gain, features).mean())(2.0)
-    np.testing.assert_allclose(grad, 1.0, atol=1e-12)
-    with pytest.raises(ValueError, match="shape"):
-        HEALPix(8)(grid("T21"), lambda p, x: x)(None, features)
 
 
 @pytest.mark.slow

@@ -215,7 +215,7 @@ can be reused. Maps and comparison figures can be exported as PNG with legends.
 ### Present-day Mars
 
 ```python
-from terraforming import MarsGCM
+from src.celestials.planets.mars import MarsGCM
 
 model = MarsGCM()
 state = model.initialize()
@@ -239,35 +239,31 @@ Let dust accumulate first because the cold start has no suspended dust.
 The [dust recovery notebook](notebooks/01_mars_dust_recovery.ipynb) shows how
 to calculate the loss, check its derivative and recover a synthetic multiplier.
 
-### Learned heating
+### Connect an external forecast model
 
-Pass a JAX function that takes trainable parameters and a feature array.
-The default axes are longitude, latitude and channel. The model uses one
-output per cell and limits heating to ±0.0002 K/s with a hyperbolic tangent.
-The same heating applies to each layer during the dynamics stages.
+`model.fields(state)` returns named physical fields on the native grid.
+`model.run(state, steps=96, output=forecast)` calls an external function
+once with the final fields. Without `output`, the model returns the state
+needed to continue the simulation. The Mars package owns the Ames setup in
+`src/celestials/planets/mars/ames.py`. Import intervention tools separately
+with `from terraforming import interventions`.
 
-```python
-import jax
-from terraforming import HEALPix, MarsGCM
+The [HEALPix training notebook](notebooks/02_mars_healpix_unet.ipynb) uses
+[NVIDIA PhysicsNeMo's DLWP example](https://github.com/NVIDIA/physicsnemo/tree/main/examples/weather/dlwp_healpix).
+It imports `HEALPixUNet` and passes a trained forecast to `MarsGCM.run`.
+The notebook handles pressure-level selection, grid conversion and normalization.
+Training differentiates through the PyTorch network. The NumPy conversion
+separates that computation from the JAX simulation.
 
-jax.config.update("jax_enable_x64", True)
+The default pilot uses three ten-sol blocks of OpenMARS data.
+Set `STUDY = True` for the MY24–32 comparison. Set `GCM_SOLS = 6680` to add
+ten model years of GCM data for pretraining. The teacher climate and observation
+gaps differ from [Mars 2.0](https://arxiv.org/html/2612.00007v1#S4.SS2).
 
-def apply(params, faces):
-    return params["gain"] * faces[..., :1] / 200.0
-
-model = MarsGCM(neural_component=apply, grid_adapter=HEALPix(nside=8))
-initial = model.initialize()
-forecast = model.run(initial, steps=1, params={"gain": 0.0})
-```
-
-Install `healpy` for this optional adapter. It maps fields to 12 faces
-with axes (face, y, x, channel) and interpolates the result back to the GCM.
-Use a JAX U-Net in place of `apply` with output shape `(12, 8, 8, 1)` for this example.
-The adapter uses bilinear interpolation for temperature corrections. It does
-not conserve mass. Omit `grid_adapter` for native-grid models. A custom adapter
-accepts `(grid, apply)` and returns a function of `(params, features)`.
-Use `model.features(state)` to prepare training inputs. Fit any normalization
-on training data and apply it inside the network.
+For learned heating inside JAX dynamics, `MarsGCM(neural_component=apply)`
+accepts a JAX callable `apply(params, features)`. It returns one score for
+each cell. The model bounds heating at ±0.0002 K/s and applies it to every
+layer. Pass trainable parameters to `model.run(..., params=params)`.
 
 ### Low-level map API
 

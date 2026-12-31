@@ -47,7 +47,7 @@ from src.celestials.planets.mars.maps import (
     save_netcdf,
 )
 from src.celestials.planets.mars.gcm import co2_forcing, radiative_forcing
-from src.celestials.planets.mars.reference import (
+from src.celestials.planets.mars.ames import (
     reference_configuration,
     reference_divergence_diffusivity,
     reference_rest_state,

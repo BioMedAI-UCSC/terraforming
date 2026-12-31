@@ -3,9 +3,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from src.framework.gcm._dinosaur import jnp, scales, spherical_harmonic
-from src.framework.gcm.dynamics import reference_temperature
-from src.framework.physics.gcm import ColumnPhysicsTendencies, cos_zenith_nodal, solar_flux
+from src.framework.gcm._dinosaur import jnp, scales
+from src.framework.physics.gcm import ColumnPhysicsTendencies, state_fields
 from .models import ColumnMLP
 
 
@@ -18,29 +17,19 @@ def state_feature_schema(n_layers):
 
 
 def state_features(state, coords, specs, body, forcing):
-    """Build local, current-state-only policy inputs with shape ``(lon, lat, features)``."""
-    grid = coords.horizontal
-    air = grid.to_nodal(state.dynamics.temperature_variation) + jnp.asarray(
-        reference_temperature(coords, body))[:, None, None]
-    surface = state.surface_temperature[0]
-    pressure = jnp.exp(grid.to_nodal(state.dynamics.log_surface_pressure))[0] * float(
-        specs.dimensionalize(1.0, scales.units.pascal).magnitude)
-    wind = spherical_harmonic.vor_div_to_uv_nodal(
-        grid, state.dynamics.vorticity, state.dynamics.divergence)
-    velocity_unit = scales.units.meter / scales.units.second
-    u = specs.dimensionalize(wind[0], velocity_unit).magnitude[-1]
-    v = specs.dimensionalize(wind[1], velocity_unit).magnitude[-1]
-    lat = jnp.asarray(grid.latitudes)[None, :]
-    lon = jnp.asarray(grid.longitudes)[:, None]
-    seconds = state.dynamics.sim_time / float(specs.nondimensionalize(1.0 * scales.units.second))
-    insolation = solar_flux(seconds, forcing) * cos_zenith_nodal(
-        seconds, grid.latitudes, grid.longitudes, forcing)
+    """Build local, current-state-only policy inputs with shape (lon, lat, features)."""
+    fields = state_fields(state, coords, specs, body, forcing)
+    surface = fields["surface_temperature_k"]
+    lat = jnp.asarray(coords.horizontal.latitudes)[None, :]
+    lon = jnp.asarray(coords.horizontal.longitudes)[:, None]
     return jnp.concatenate([
-        jnp.moveaxis(air, 0, -1), surface[..., None], pressure[..., None],
-        u[..., None], v[..., None], jnp.broadcast_to(jnp.sin(lat), surface.shape)[..., None],
+        jnp.moveaxis(fields["air_temperature_k"], 0, -1),
+        surface[..., None], fields["surface_pressure_pa"][..., None],
+        fields["eastward_wind_ms"][-1, ..., None], fields["northward_wind_ms"][-1, ..., None],
+        jnp.broadcast_to(jnp.sin(lat), surface.shape)[..., None],
         jnp.broadcast_to(jnp.cos(lat), surface.shape)[..., None],
         jnp.broadcast_to(jnp.sin(lon), surface.shape)[..., None],
-        jnp.broadcast_to(jnp.cos(lon), surface.shape)[..., None], insolation[..., None],
+        jnp.broadcast_to(jnp.cos(lon), surface.shape)[..., None], fields["insolation_w_m2"][..., None],
     ], axis=-1)
 
 
@@ -79,7 +68,7 @@ class NeuralTendency:
         The simulation context is static and therefore supplied at binding time;
         trainable arrays remain in ``params`` and are traced by JAX.
         """
-        if any(value is None for value in (coords, specs, body, forcing)):
+        if coords is None or specs is None or body is None or forcing is None:
             raise ValueError("coords, specs, body and forcing are required when binding a tendency")
 
         def component(state):

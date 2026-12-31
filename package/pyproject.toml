@@ -35,7 +35,7 @@ where = ["."]
 include = ["src*", "terraforming"]
 
 [tool.setuptools.package-data]
-"terraforming" = ["ames_inputs/*.nc", "ames_inputs/SHA256SUMS", "ames_inputs/README.md", "ames_inputs/NOSA.pdf"]
+"src.celestials.planets.mars" = ["ames_inputs/*.nc", "ames_inputs/SHA256SUMS", "ames_inputs/README.md", "ames_inputs/NOSA.pdf"]
 "src.framework.physics" = ["*.npz", "licenses/*.txt"]
 
 [tool.pytest.ini_options]
