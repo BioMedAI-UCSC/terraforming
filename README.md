@@ -256,9 +256,9 @@ Training differentiates through the PyTorch network. The NumPy conversion
 separates that computation from the JAX simulation.
 
 The default pilot uses three ten-sol blocks of OpenMARS data.
-Set `STUDY = True` for the MY24–32 comparison. Set `GCM_SOLS = 6680` to add
-ten model years of GCM data for pretraining. The teacher climate and observation
-gaps differ from [Mars 2.0](https://arxiv.org/html/2612.00007v1#S4.SS2).
+Set `STUDY = True` for the MY24–32 comparison with five early-Mars years
+at each tilt (25° and 33.5°). The solver, vertical grid, record length and
+observation gaps differ from [Mars 2.0](https://arxiv.org/html/2612.00007v1#S4.SS2).
 
 For learned heating inside JAX dynamics, `MarsGCM(neural_component=apply)`
 accepts a JAX callable `apply(params, features)`. It returns one score for
