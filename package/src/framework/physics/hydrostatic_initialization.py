@@ -3,11 +3,11 @@
 NASA-derived algorithms: Copyright 2023 United States Government as represented
 by NASA. Apache License 2.0; see licenses/VERTICAL-GRID-NOTICE.txt.
 """
-from src.framework.gcm._dinosaur import jnp
+from src.framework.gcm._dinosaur import jax,jnp
 
 
 def surface_pressure(geopotential,area,*,dry_mass_pa=705.,temperature_k=170.,
-                     gas_constant=189.02,top_pressure_pa=.001319):
+                     gas_constant=189.02,top_pressure_pa: float | jax.Array=.001319):
     """Original hydro_eq pressure and log-weighted global mass correction."""
     phi=jnp.asarray(geopotential);weights=jnp.broadcast_to(jnp.asarray(area),phi.shape)
     rt=gas_constant*temperature_k

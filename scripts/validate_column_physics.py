@@ -106,7 +106,8 @@ def validate(source,compiler):
                 pbl.column_physics(n,2,body.gravity_m_s2,body.gas_constant_j_kg_k,body.cp_j_kg_k,
                     300.,predicted,damped_u,damped_v,r,ph,pf,skin,snow,0.,pbl_t,pbl_u,pbl_v,pbl_r,km,kh,fluxes)
                 soil=np.full(soil_n,skin);soil_new=np.empty(soil_n);ice_new=np.empty(1);phase=np.empty(1)
-                surface.soil_frost(soil_n,300.,250.,610.,snow,down,fluxes[0],fluxes[8],.95,1.,
+                # mars_physics.F90 passes shflx = -sens to progts.
+                surface.soil_frost(soil_n,300.,250.,610.,snow,down,-fluxes[0],fluxes[8],.95,1.,
                     soil,dz,soil_new,ice_new,phase)
                 for cloud_mode in (False,True):
                     qice=np.asfortranarray(np.geomspace(.001,.01,n))

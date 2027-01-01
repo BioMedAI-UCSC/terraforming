@@ -32,9 +32,10 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src*"]
+include = ["src*", "terraforming"]
 
 [tool.setuptools.package-data]
+"src.celestials.planets.mars" = ["ames_inputs/*.nc", "ames_inputs/SHA256SUMS", "ames_inputs/README.md", "ames_inputs/NOSA.pdf"]
 "src.framework.physics" = ["*.npz", "licenses/*.txt"]
 
 [tool.pytest.ini_options]

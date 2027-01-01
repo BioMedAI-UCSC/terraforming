@@ -155,11 +155,11 @@ The base package can be installed without Dinosaur when only the Torch model is
 needed. The three-dimensional model requires the `gcm3d` optional dependency:
 
 ```bash
-pip install 'terraforming[gcm3d]'
+pip install -e './package[gcm3d]'
 ```
 
-External MOLA and surface datasets are staged separately. See
-[the data-staging guide](docs/scripts/gcm3d-data.md).
+The Python `MarsGCM` preset includes the [seven Ames inputs](config/data/README.md).
+For other map products used by the CLI, see the [data-staging guide](docs/scripts/gcm3d-data.md).
 
 ## Run the Mars GCM
 
@@ -212,7 +212,60 @@ can be reused. Maps and comparison figures can be exported as PNG with legends.
 
 ## Python API
 
-The canonical imports make the generic/Mars boundary explicit:
+### Present-day Mars
+
+```python
+from src.celestials.planets.mars import MarsGCM
+
+model = MarsGCM()
+state = model.initialize()
+forecast = model.run(state, steps=16)
+print(model.config, forecast.surface_temperature[0].shape)
+```
+
+`MarsGCM().run(sols=1)` starts from rest and advances one model sol (384 steps).
+The default T21 grid has 64 longitudes, 32 latitudes and 56 layers. Each step
+lasts 231 seconds. Radiation updates every eight steps. The model solves
+two longitudes at a time to limit memory use. Set `longitude_batch_size=None`
+to solve all columns together on a larger device.
+The model uses 64-bit calculations internally. Set
+`jax.config.update("jax_enable_x64", True)` before you create training arrays
+or trace a loss with JAX to keep the same precision outside the model.
+
+`MarsGCM(resolution="T42", layers=56, dust_scale=1.3)` increases the seasonal
+MY30 dust forcing by 30%. The run option `model.run(state, steps=16, dust_scale=1.3)`
+scales the suspended dust mass and number once, at the start of the forecast.
+Let dust accumulate first because the cold start has no suspended dust.
+The [dust recovery notebook](notebooks/01_mars_dust_recovery.ipynb) shows how
+to calculate the loss, check its derivative and recover a synthetic multiplier.
+
+### Connect an external forecast model
+
+`model.fields(state)` returns named physical fields on the native grid.
+`model.run(state, steps=96, output=forecast)` calls an external function
+once with the final fields. Without `output`, the model returns the state
+needed to continue the simulation. The Mars package owns the Ames setup in
+`src/celestials/planets/mars/ames.py`. Import intervention tools separately
+with `from terraforming import interventions`.
+
+The [HEALPix training notebook](notebooks/02_mars_healpix_unet.ipynb) uses
+[NVIDIA PhysicsNeMo's DLWP example](https://github.com/NVIDIA/physicsnemo/tree/main/examples/weather/dlwp_healpix).
+It imports `HEALPixUNet` and passes a trained forecast to `MarsGCM.run`.
+The notebook handles pressure-level selection, grid conversion and normalization.
+Training differentiates through the PyTorch network. The NumPy conversion
+separates that computation from the JAX simulation.
+
+The default pilot uses three ten-sol blocks of OpenMARS data.
+Set `STUDY = True` for the MY24–32 comparison with five early-Mars years
+at each tilt (25° and 33.5°). The solver, vertical grid, record length and
+observation gaps differ from [Mars 2.0](https://arxiv.org/html/2612.00007v1#S4.SS2).
+
+For learned heating inside JAX dynamics, `MarsGCM(neural_component=apply)`
+accepts a JAX callable `apply(params, features)`. It returns one score for
+each cell. The model bounds heating at ±0.0002 K/s and applies it to every
+layer. Pass trainable parameters to `model.run(..., params=params)`.
+
+### Low-level map API
 
 ```python
 from src.celestials.planets.mars import MARS_BODY_3D

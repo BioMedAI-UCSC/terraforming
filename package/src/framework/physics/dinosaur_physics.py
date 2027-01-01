@@ -277,7 +277,8 @@ def build_step(coords,specs,body,forcing,dt_seconds,*,radiation_component,
                freeze_tracer_fields=False,no_forcing=False,gust_factor=0.,
                co2_exchange_ratio_pole=.92,co2_exchange_ratio_trop=.991,recalculate_heat_flux=False,
                particle_scavenging=True,form_moment_clouds=True,lifting_suppresses_settling=False,
-               dust_opacity_from_aerosol=False,surface_condensation=True,soil_alpha=.5,reference_pressure_pa=None):
+               dust_opacity_from_aerosol=False,surface_condensation=True,soil_alpha=.5,reference_pressure_pa=None,
+               neural_tendency=None):
     """Dinosaur dynamics followed by Ames-order reference gas-column physics.
 
     Supply a verified radiation component and mapped soil diffusivity. Keeping
@@ -286,6 +287,8 @@ def build_step(coords,specs,body,forcing,dt_seconds,*,radiation_component,
     ice excluded from gas PBL mixing. The source neglects cloud thermal inertia
     and two-way momentum feedback; energy and angular momentum ledgers expose
     those approximations. General-mixture thermodynamics is separate.
+    A neural_tendency supplies column tendencies during the dry dynamics stages.
+    Tracers are transported separately and are absent from those stages.
     """
     grid=coords.horizontal
     if not no_forcing and do_vert_diff and (not do_mars_surface or not do_ames_pbl):
@@ -373,7 +376,6 @@ def build_step(coords,specs,body,forcing,dt_seconds,*,radiation_component,
             raise ValueError('interactive dust requires initialized moment tracers')
         if dust_optical_bands not in (12,15) or dust_opacity_channel not in (1,2):
             raise ValueError('dust optics require 12/15 bands and visible/infrared channel 1/2')
-    sigma=np.asarray(coords.vertical.centers,dtype=float)
     dsigma=np.diff(np.asarray(coords.vertical.boundaries,dtype=float))
     from src.framework.physics.vertical_grid import initialization_reference_interfaces
     reference_half=initialization_reference_interfaces(coords.vertical.boundaries,
@@ -418,7 +420,8 @@ def build_step(coords,specs,body,forcing,dt_seconds,*,radiation_component,
             jnp.zeros_like(state.ground_temperature),{},
             None if state.surface_momentum is None else jnp.zeros_like(state.surface_momentum))
 
-    dry=stepper(column_primitive_equations(base,zero_forcing),dt_seconds,specs,coords=coords,
+    tendency=zero_forcing if neural_tendency is None else neural_tendency
+    dry=stepper(column_primitive_equations(base,tendency),dt_seconds,specs,coords=coords,
         hyperdiffusion_tau_seconds=hyperdiffusion_tau_seconds,
         divergence_diffusivity_m2_s=divergence_diffusivity_m2_s)
 
@@ -520,8 +523,6 @@ def build_step(coords,specs,body,forcing,dt_seconds,*,radiation_component,
             raise ValueError('gas-mass feedback requires initialized CO2 and argon gas tracers')
         cloud_ratio=(tracer_to_nodal(grid,dyn.tracers[CO2_CLOUD_TRACER])
             if CO2_CLOUD_TRACER in names else None)
-        tracers=(jnp.stack([tracer_to_nodal(grid,dyn.tracers[name]) for name in names],axis=-1)
-            if names else jnp.empty(temperature.shape+(0,),dtype=temperature.dtype))
         gas_tracers=(jnp.stack([tracer_to_nodal(grid,dyn.tracers[name]) for name in gas_names],axis=-1)
             if gas_names else jnp.empty(temperature.shape+(0,),dtype=temperature.dtype))
         radiation_state=predicted._replace(dynamics=dataclasses.replace(dyn,sim_time=state.dynamics.sim_time))

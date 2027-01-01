@@ -172,9 +172,10 @@ def column_physics(temperature,u,v,gas_tracers,soil,pressure_half,pressure_full,
         _,emissivity=water_optical_properties(0.,emissivity,soil[0],co2_ice_kg_m2,
             dust_surface_water_kg_m2,**water_radiative_options)
     if do_mars_surface:
+        # The boundary layer reports upward heat. The soil takes downward heat (Ames shflx = -sens).
         ground,snow,surface=surface_step(soil,soil_thickness,soil_diffusivity,
             soil_volumetric_heat_capacity,pressure_half[-1],co2_ice_kg_m2,
-            downward_surface_flux_w_m2,pbl['heat_flux_w_m2'],
+            downward_surface_flux_w_m2,-pbl['heat_flux_w_m2'],
             pbl['heat_flux_surface_derivative_w_m2_k'],emissivity,dt_seconds,latent_heat=latent_heat,
             condensation=surface_condensation,alpha=soil_alpha,
             bulk_latent_flux=0. if water_exchange is None else water_exchange.latent_flux_w_m2,

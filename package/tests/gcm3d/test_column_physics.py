@@ -45,6 +45,16 @@ def inputs():
         soil_volumetric_heat_capacity=1500.*627.9,emissivity=.81,surface_exchange_start=0)
 
 
+def test_upward_sensible_heat_cools_the_ground():
+    # Balance surface radiation so only heat transfer to the cooler air changes the soil.
+    kwargs={**inputs(),'temperature':jnp.full(4,210.),'soil':jnp.full(16,240.),
+        'co2_ice_kg_m2':0.,'radiative_heating_k_s':jnp.zeros(4),
+        'downward_surface_flux_w_m2':.81*5.6734e-8*240.**4}
+    result=column_physics(**kwargs)
+    assert result.diagnostics['pbl']['heat_flux_w_m2']>0.
+    assert result.soil[0]<kwargs['soil'][0]
+
+
 def test_coupled_column_reports_complete_mass_source_and_deposition():
     kwargs=inputs()
     result=jax.jit(lambda:column_physics(**kwargs))()
