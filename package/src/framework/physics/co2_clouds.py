@@ -155,20 +155,16 @@ def surface_exchange(temperature, ps_pa, ice_ratio, wind, surface_temperature,
 
 
 def _remap_extensive(gas, target_gas, quantities):
-    """Integrate donor-cell quantities onto new sigma-layer gas masses."""
-    n, spatial = gas.shape[0], gas.shape[1:]
-    count = quantities.shape[0]
-    def column(donor, target, values):
-        edges = jnp.concatenate([jnp.zeros(1, dtype=donor.dtype), jnp.cumsum(donor)])
-        points = jnp.concatenate([jnp.zeros(1, dtype=target.dtype), jnp.cumsum(target)])
-        index = jnp.clip(jnp.searchsorted(edges, points, side="right") - 1, 0, n - 1)
-        integral = jnp.concatenate([jnp.zeros((count, 1), dtype=values.dtype), jnp.cumsum(values, axis=1)], axis=1)
-        sampled = integral[:, index] + values[:, index] / donor[index] * (points - edges[index])[None]
-        sampled = sampled.at[:, 0].set(0.).at[:, -1].set(jnp.sum(values, axis=1))
-        return jnp.diff(sampled, axis=1)
-    mapped = jax.vmap(column)(gas.reshape(n, -1).T, target_gas.reshape(n, -1).T,
-        quantities.reshape(count, n, -1).transpose(2, 0, 1))
-    return mapped.transpose(1, 2, 0).reshape((count, n) + spatial)
+    """Split each donor layer by mass overlap before summing its contributions.
+
+    Differencing column totals can erase a small population below a large one.
+    Each donor's fractions run from zero to one, including at the surface.
+    """
+    edges = jnp.concatenate([jnp.zeros_like(gas[:1]), jnp.cumsum(gas, axis=0)])
+    interfaces = jnp.cumsum(target_gas, axis=0)[:-1]
+    fraction = jnp.clip((interfaces[:, None] - edges[:-1]) / jnp.diff(edges, axis=0), 0., 1.)
+    overlap = jnp.diff(fraction, axis=0, prepend=0., append=1.)
+    return jnp.einsum("ij...,cj...->ci...", overlap, quantities, precision=jax.lax.Precision.HIGHEST)
 
 
 def saturation_adjustment(temperature, ps_pa, ice_ratio, wind, sigma, dsigma, body, cf,
@@ -263,7 +259,7 @@ def settle(temperature, ps_pa, ice_ratio, wind, surface_temperature, sigma, dsig
         deposited, (remaining, _) = jax.lax.scan(row, jnp.zeros_like(field[0]), (field, rate))
         return remaining, deposited
     new_ice, deposit = transport(ice)
-    old_mass, new_mass = gas + ice, gas + new_ice
+    new_mass = gas + new_ice
     transported_momentum = [transport(ice * v) for v in wind]
     new_wind = jnp.stack([(gas * v + result[0]) / new_mass
                          for v, result in zip(wind, transported_momentum)])

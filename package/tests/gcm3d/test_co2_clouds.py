@@ -22,6 +22,18 @@ from src.framework.gcm._dinosaur import primitive_equations, scales, spherical_h
 jax.config.update("jax_enable_x64", True)
 
 
+def test_remap_preserves_sparse_ice_below_a_large_particle_column():
+    donor = jnp.array([1., 2., 1., 0.125])
+    particles = jnp.array([[1.5e9, 0., 4.e-7, 1.e-8], [0., 3., 0., 0.]])
+    target = jnp.array([0.5, 0.25, 3., 0.375])
+    mapped = jax.jit(clouds._remap_extensive)(donor, target, particles)
+    assert np.all(np.asarray(mapped) >= 0.)
+    np.testing.assert_allclose(mapped[0, -1], 1.1e-7, rtol=1e-14, atol=0.)
+    np.testing.assert_array_equal(mapped[1], [0., 0., 3., 0.])
+    np.testing.assert_allclose(mapped.sum(axis=1), particles.sum(axis=1), rtol=1e-15)
+    np.testing.assert_array_equal(clouds._remap_extensive(donor, donor, particles), particles)
+
+
 def inputs():
     temperature = jnp.array([125., 135., 145., 155.])[:, None, None]
     pressure = jnp.full((1, 1), 610.)
