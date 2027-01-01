@@ -32,6 +32,16 @@ that was not checked and any material risk.
   deletion. Do not stop running experiments because a time estimate or compute
   budget was reached. Let them finish unless the user asks to stop them.
 
+## Varaible naming 
+- Use clear descriptive variables, use greek letters where necessary, but for all physical parameters, use expanded form where possible to easily understand codebase
+
+## Inline Comments
+- BAN inline comments, except for descirbing what a function does, no other comments are allowed
+
+## Tests
+- Validate if each test case makes sense before writing it and is rigours, ban all uncessary tests, when writing a feautre,
+- write the expeceted tescases first and then the code so we can cross validate if the functionality matches the expected behvaiour, never do it otherway around.
+
 ## GCM and model boundaries
 
 - Keep each planet's GCM, defaults and initialization under its own
