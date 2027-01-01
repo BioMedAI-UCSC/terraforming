@@ -46,9 +46,8 @@ def reference_configuration(
     diffusivity, capacity = subsurface_properties(
         jnp.asarray(grid.latitudes)[None, :], fields["thermal_inertia"], fields["grs_ice_latitude_deg"]
     )
-    scenario = load_scenario_on_grid(
-        grid, data_directory / "DustScenario_MY30.nc", map_scale=3.67 * dust_scale
-    )
+    if dust_scale == 0 and dust_opacity_from_aerosol:
+        raise ValueError("Prescribed dust opacity requires a nonzero dust_scale")
     forcing = dataclasses.replace(
         reference_radiative_forcing(solar_constant_w_m2=solar_constant_w_m2),
         albedo=jnp.asarray(fields["albedo"]),
@@ -61,7 +60,7 @@ def reference_configuration(
     radiation = make_radiation_component(
         make_particle_provider(
             bands=12,
-            dust_tracers=(("dust_mass", "dust_number"),),
+            dust_tracers=(("dust_mass", "dust_number"),) if dust_scale else (),
             water_moment_tracers=(WATER_CLOUD_TRACER, "water_core_mass", "water_ice_number")
             if moment_water
             else None,
@@ -88,27 +87,33 @@ def reference_configuration(
         initial_dust_mass_ratio=0.0,
         initial_dust_number_per_kg=0.0,
         rayleigh_options=dict(model_top=True),
-        dust_background_options=dict(scenario=scenario, effective_radius_m=2e-6),
         moment_cloud_options=dict(microtimestep=30.0, contact=0.95, latent_heat=False)
         if moment_water
         else None,
     )
+    if dust_scale:
+        scenario = load_scenario_on_grid(
+            grid, data_directory / "DustScenario_MY30.nc", map_scale=3.67 * dust_scale
+        )
+        options["dust_background_options"] = dict(scenario=scenario, effective_radius_m=2e-6)
+    else:
+        options["initial_dust_surface_kg_m2"] = 0.0
     if dust_opacity_from_aerosol:
         from src.framework.physics.prescribed_dust import make_fixed_dust_provider
 
         forcing = dataclasses.replace(forcing, dust_visible_optical_depth=0.0)
         options["dust_opacity_from_aerosol"] = True
-        options["dust_background_options"].pop("scenario")
+        scenario = options["dust_background_options"].pop("scenario")
         options["dust_background_options"]["fixed_dust_provider"] = make_fixed_dust_provider(
             bands=12, scenario=scenario, fixed_calendar_date=fixed_calendar_date
         )
     fraction_path = data_directory / "radius_scenario.nc"
-    if fraction_path.is_file():
+    if dust_scale and fraction_path.is_file():
         options["dust_background_options"]["injection_fraction_scenario"] = (
             load_injection_fractions_on_grid(grid, fraction_path, 1)
         )
     local_time_path = data_directory / "localtime_frac.nc"
-    if local_time_path.is_file():
+    if dust_scale and local_time_path.is_file():
         options["dust_background_options"]["local_time_scenario"] = load_local_time_fractions_on_grid(
             grid, local_time_path
         )

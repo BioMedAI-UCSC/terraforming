@@ -19,6 +19,9 @@ from src.framework.gcm._dinosaur import (
 # Named triangular truncations. T21 is the smoke/dev resolution; T42/T85 are for
 # production runs.
 _GRIDS = {
+    "T10-32x32": lambda: spherical_harmonic.Grid(
+        longitude_wavenumbers=11, total_wavenumbers=12, longitude_nodes=32, latitude_nodes=32
+    ),
     "T21": spherical_harmonic.Grid.T21,     # 64×32   smoke/dev
     "T31": spherical_harmonic.Grid.T31,     # 96×48
     "T42": spherical_harmonic.Grid.T42,     # 128×64  default

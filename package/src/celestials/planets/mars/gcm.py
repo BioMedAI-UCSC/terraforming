@@ -15,6 +15,7 @@ from src.celestials.planets.mars.ames import (
     reference_rest_state,
     reference_surface_temperature_k,
 )
+from src.celestials.planets.mars.maps import initial_rest_state
 from src.celestials.planets.mars.reference_constants import AMES_BODY_3D
 from src.celestials.planets.mars.topography import mola_modal_orography, regrid_to_nodal
 from src.framework.gcm import physics_specs, rollout
@@ -90,6 +91,8 @@ class MarsConfig:
     dust_optical_bands: int
     moment_water: bool
     moment_dust: bool
+    surface_pressure_pa: float | None = None
+    initial_temperature_k: float | None = None
     dt_seconds: int = 231
     hyperdiffusion_sols: float = 0.1
     initial_ls_deg: float = 0.0
@@ -129,9 +132,13 @@ def _scale_dust(state, multiplier):
 
 
 class MarsGCM:
-    """Present-day Mars. Construct once, then use run inside JAX transformations.
+    """Mars with present-day defaults. Construct once, then use run inside JAX transformations.
 
-    The constructor's dust_scale multiplies the seasonal MY30 background.
+    surface_pressure_pa sets the initial area mean, retaining terrain variations.
+    initial_temperature_k sets uniform initial air and soil temperatures.
+    solar_luminosity is a fraction of present sunlight. A zero dust_scale
+    disables dust injection, the surface dust reservoir and dust optics.
+    Explicit sigma_interfaces are fixed pressure fractions from top to surface.
     A run's dust_scale instead perturbs suspended dust once at the initial time.
     The optional neural_component(params, features) returns one heating score
     per horizontal cell. NeuralTendency bounds it before adding it to dynamics.
@@ -143,6 +150,12 @@ class MarsGCM:
         *,
         resolution="T21",
         layers=56,
+        sigma_interfaces=None,
+        surface_pressure_pa=None,
+        initial_temperature_k=None,
+        solar_luminosity=1.0,
+        eccentricity=None,
+        obliquity_deg=None,
         dust_scale=1.0,
         data_dir=None,
         longitude_batch_size=2,
@@ -150,13 +163,35 @@ class MarsGCM:
     ):
         if neural_component is not None and not callable(neural_component):
             raise TypeError("neural_component must be callable")
+        for name, value in (
+            ("surface_pressure_pa", surface_pressure_pa),
+            ("initial_temperature_k", initial_temperature_k),
+            ("solar_luminosity", solar_luminosity),
+        ):
+            if value is None and name != "solar_luminosity":
+                continue
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not np.isfinite(value)
+                or value <= 0
+            ):
+                raise ValueError(f"{name} must be finite and positive")
+        if eccentricity is not None and not 0 <= eccentricity < 1:
+            raise ValueError("eccentricity must be in [0, 1)")
+        if obliquity_deg is not None and not 0 <= obliquity_deg <= 180:
+            raise ValueError("obliquity_deg must be in [0, 180]")
+        if not np.isfinite(dust_scale) or dust_scale < 0:
+            raise ValueError("dust_scale must be finite and nonnegative")
         directory = (
             Path(data_dir) if data_dir is not None else Path(__file__).with_name("ames_inputs")
         )
-        self.coords = coordinate_system(
-            resolution, layers, sigma_boundaries=sigma_boundaries(layers)
-        )
-        damping, _ = reference_divergence_diffusivity(resolution, layers)
+        if sigma_interfaces is None:
+            sigma_interfaces = sigma_boundaries(layers)
+        self.coords = coordinate_system(resolution, layers, sigma_boundaries=sigma_interfaces)
+        damping = None
+        if resolution != "T10-32x32":
+            damping, _ = reference_divergence_diffusivity(resolution, layers)
         self.grid = self.coords.horizontal
         if longitude_batch_size is not None and (
             type(longitude_batch_size) is not int
@@ -174,6 +209,9 @@ class MarsGCM:
             dust_scale=dust_scale,
         )
         terrain = _check_inputs(directory, hashes)
+        if surface_pressure_pa is not None:
+            options["reference_pressure_pa"] = surface_pressure_pa
+            self.body = replace(self.body, reference_surface_pressure_pa=surface_pressure_pa)
         self.config = MarsConfig(
             resolution,
             layers,
@@ -185,8 +223,18 @@ class MarsGCM:
             dust_optical_bands=options["dust_optical_bands"],
             moment_water=options["moment_water"],
             moment_dust=options["moment_dust"],
+            surface_pressure_pa=surface_pressure_pa,
+            initial_temperature_k=initial_temperature_k,
         )
         self.specs = physics_specs(self.body)
+        base = replace(
+            base,
+            tsi_1au_w_m2=base.tsi_1au_w_m2 * solar_luminosity,
+            eccentricity=base.eccentricity if eccentricity is None else eccentricity,
+            axial_tilt_rad=base.axial_tilt_rad
+            if obliquity_deg is None
+            else np.deg2rad(obliquity_deg),
+        )
         self.forcing = replace(
             base, init_orbital_angle_rad=mean_anomaly_for_ls(self.config.initial_ls_deg, base)
         )
@@ -209,8 +257,33 @@ class MarsGCM:
 
     @jax.enable_x64()
     def initialize(self):
-        """Start from hydrostatic rest with polar ice and latitude-dependent soil temperature."""
-        dynamics = reference_rest_state(self.coords, self.specs, self.body, self.elevation_m)
+        """Start from hydrostatic rest with polar ice and the requested thermal profile."""
+        temperature = self.config.initial_temperature_k
+        pressure = self.config.surface_pressure_pa
+        if pressure is None:
+            dynamics = reference_rest_state(
+                self.coords,
+                self.specs,
+                self.body,
+                self.elevation_m,
+                temperature_k=temperature or 170.0,
+            )
+        else:
+            dynamics = initial_rest_state(
+                self.coords,
+                self.specs,
+                self.body,
+                self.elevation_m,
+                t_ref_k=temperature or 170.0,
+                p0_pa=pressure,
+            )
+            log_pressure = dynamics.log_surface_pressure
+            mean = jnp.sum(self.area_weights * jnp.exp(self.grid.to_nodal(log_pressure)))
+            target = float(self.specs.nondimensionalize(pressure * scales.units.pascal))
+            shift = jnp.broadcast_to(jnp.log(target / mean), self.coords.surface_nodal_shape)
+            dynamics = replace(
+                dynamics, log_surface_pressure=log_pressure + self.grid.to_modal(shift)
+            )
         state = initial_state(
             replace(dynamics, sim_time=0.0),
             self.coords,
@@ -219,7 +292,11 @@ class MarsGCM:
             radiation_update_seconds=self.config.radiation_update_seconds,
             **self._initial,
         )
-        soil = reference_surface_temperature_k(self.grid.latitudes)
+        soil = (
+            reference_surface_temperature_k(self.grid.latitudes)
+            if temperature is None
+            else temperature
+        )
         soil = soil * float(self.specs.nondimensionalize(1.0 * scales.units.kelvin))
         return state._replace(
             surface_temperature=jnp.broadcast_to(soil, state.surface_temperature.shape),

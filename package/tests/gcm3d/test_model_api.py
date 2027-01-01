@@ -30,6 +30,52 @@ def test_mars_defaults_and_cold_start(model):
     np.testing.assert_array_equal(state.dynamics.tracers["dust_mass"], 0.0)
 
 
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"surface_pressure_pa": 0.0},
+        {"initial_temperature_k": -1.0},
+        {"solar_luminosity": np.nan},
+        {"eccentricity": 1.0},
+        {"obliquity_deg": 181.0},
+        {"dust_scale": -0.1},
+    ],
+)
+def test_invalid_climate_is_rejected_before_loading_inputs(setting, tmp_path):
+    with pytest.raises(ValueError, match=next(iter(setting))):
+        MarsGCM(data_dir=tmp_path, **setting)
+
+
+def test_custom_climate_sets_pressure_orbit_and_dust(model):
+    climate = MarsGCM(
+        resolution="T10-32x32",
+        layers=15,
+        sigma_interfaces=np.linspace(0, 1, 16),
+        surface_pressure_pa=100_000.0,
+        initial_temperature_k=220.0,
+        solar_luminosity=0.75,
+        eccentricity=0.0,
+        obliquity_deg=33.5,
+        dust_scale=0.0,
+    )
+    state = climate.initialize()
+    fields = climate.fields(state)
+    assert fields["air_temperature_k"].shape == (15, 32, 32)
+    np.testing.assert_allclose(fields["air_temperature_k"], 220.0)
+    np.testing.assert_allclose(fields["surface_temperature_k"], 220.0)
+    pressure = fields["surface_pressure_pa"]
+    assert np.ptp(pressure) > 0.0
+    np.testing.assert_allclose((pressure * climate.area_weights).sum(), 100_000, rtol=1e-10)
+    assert climate.config.reference_pressure_pa == 100_000.0
+    assert climate.forcing.eccentricity == 0.0
+    assert climate.forcing.axial_tilt_rad == pytest.approx(np.deg2rad(33.5))
+    assert climate.forcing.tsi_1au_w_m2 == pytest.approx(0.75 * model.forcing.tsi_1au_w_m2)
+    assert climate.config.steps_per_sol == 384
+    np.testing.assert_array_equal(state.auxiliary_fields["dust_surface_kg_m2"], 0.0)
+    assert climate._options.get("dust_background_options") is None
+    assert model.config.reference_pressure_pa == 705.0
+
+
 def test_mars_owns_simulation_and_exposes_physical_fields(model):
     assert MarsGCM.__module__.startswith("src.celestials.planets.mars.")
     assert interventions.InterventionController.__module__ == "src.interventions.controller"
